@@ -1903,6 +1903,9 @@ def recuperar_password_view(request):
 
     error = None
     mensaje = None
+    nombres_profesores = json.dumps(
+        list(Profesor.objects.exclude(nombre='').order_by('nombre').values_list('nombre', flat=True))
+    ).replace('</', '<\\/')
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
         codigo = request.POST.get('codigo', '').strip()
@@ -1934,7 +1937,11 @@ def recuperar_password_view(request):
                 restablecimiento.delete()
                 mensaje = 'Contraseña actualizada. Ya podés iniciar sesión.'
 
-    return render(request, 'web/recuperar.html', {'error': error, 'mensaje': mensaje})
+    return render(request, 'web/recuperar.html', {
+        'error': error,
+        'mensaje': mensaje,
+        'nombres_profesores': nombres_profesores,
+    })
 
 
 @login_required

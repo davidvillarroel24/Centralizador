@@ -1629,7 +1629,11 @@ def resumen(request):
                 PerfilUsuario.objects.filter(user=request.user).first(), 'ultima_extraccion', None
             )
         if ultima_actualizacion:
-            kpis['ultima_sincronizacion'] = ultima_actualizacion.strftime('%d-%m-%Y %H:%M:%S')
+            # ultima_actualizacion esta en UTC (asi lo guarda dj_timezone.now()); sin
+            # localtime() el strftime imprime la hora UTC cruda, 4 horas adelantada de
+            # America/La_Paz (TIME_ZONE) - mismo desfase que ya se corrigio una vez para
+            # TIME_ZONE en settings.py, pero ese cambio no alcanza a un strftime manual.
+            kpis['ultima_sincronizacion'] = dj_timezone.localtime(ultima_actualizacion).strftime('%d-%m-%Y %H:%M:%S')
     except Exception:
         pass
 

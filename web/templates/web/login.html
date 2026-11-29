@@ -25,7 +25,10 @@
           {% csrf_token %}
           <div class="auth-field">
             <label for="username">Usuario (nombre de docente)</label>
-            <input id="username" name="username" type="text" class="config-input" style="width:100%;" required>
+            <div class="auth-autocomplete">
+              <input id="username" name="username" type="text" autocomplete="one-time-code" autocapitalize="off" class="config-input" style="width:100%;" required>
+              <div class="auth-autocomplete-list" id="listaDocentes" hidden></div>
+            </div>
           </div>
           <div class="auth-field">
             <label for="password">Contraseña</label>
@@ -63,4 +66,57 @@
     mostrarResultado({ error: "{{ error|escapejs }}" });
 </script>
 {% endif %}
+<script>
+(function () {
+    // Mismo umbral y misma lógica que register.html - ver el comentario ahí para el porqué
+    // del mínimo de 3 letras.
+    var MIN_CARACTERES = 3;
+    var nombres = {{ nombres_profesores|safe }};
+    var input = document.getElementById('username');
+    var lista = document.getElementById('listaDocentes');
+
+    function escapeTexto(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function pintar(filtro) {
+        var texto = filtro.trim().toLowerCase();
+        if (texto.length < MIN_CARACTERES) {
+            lista.hidden = true;
+            lista.innerHTML = '';
+            return;
+        }
+        var coincidencias = nombres.filter(function (n) { return n.toLowerCase().indexOf(texto) !== -1; });
+        coincidencias = coincidencias.slice(0, 50);
+        if (!coincidencias.length) {
+            lista.hidden = true;
+            lista.innerHTML = '';
+            return;
+        }
+        lista.innerHTML = coincidencias.map(function (n) {
+            return '<div class="auth-autocomplete-item">' + escapeTexto(n) + '</div>';
+        }).join('');
+        lista.hidden = false;
+        // En celular, el teclado virtual puede tapar la lista si quedó debajo del borde
+        // visible - esto fuerza que la página se desplace lo justo para que se vea.
+        lista.scrollIntoView({ block: 'nearest' });
+    }
+
+    input.addEventListener('focus', function () { pintar(input.value); });
+    input.addEventListener('input', function () { pintar(input.value); });
+
+    lista.addEventListener('click', function (ev) {
+        var item = ev.target.closest('.auth-autocomplete-item');
+        if (!item) return;
+        input.value = item.textContent;
+        lista.hidden = true;
+    });
+
+    document.addEventListener('click', function (ev) {
+        if (ev.target !== input && !lista.contains(ev.target)) {
+            lista.hidden = true;
+        }
+    });
+})();
+</script>
 {% endblock %}

@@ -235,6 +235,9 @@ def login_view(request):
         return redirect('resumen')
     error = None
     visitante_habilitado = ConfiguracionInstitucional.actual().visitante_habilitado
+    nombres_profesores = json.dumps(
+        list(Profesor.objects.exclude(nombre='').order_by('nombre').values_list('nombre', flat=True))
+    ).replace('</', '<\\/')
     if request.method == 'POST':
         if request.POST.get('accion') == 'visitante':
             # No pide usuario/contraseña: si el admin lo habilito en Configuración, este
@@ -269,7 +272,11 @@ def login_view(request):
                 if tour_pendiente(request):
                     return redirect(url_guia_uso())
                 return redirect('resumen')
-    return render(request, 'web/login.html', {'error': error, 'visitante_habilitado': visitante_habilitado})
+    return render(request, 'web/login.html', {
+        'error': error,
+        'visitante_habilitado': visitante_habilitado,
+        'nombres_profesores': nombres_profesores,
+    })
 
 
 def url_guia_uso():

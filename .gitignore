@@ -58,3 +58,7 @@ out2.txt
 .vscode/
 *.swp
 Thumbs.db
+
+# Atajo local para levantar el servidor (activa el venv y corre runserver) - propio de
+# cada máquina de desarrollo, no parte del repo.
+iniciar_servidor.bat

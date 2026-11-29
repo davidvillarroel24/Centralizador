@@ -29,7 +29,7 @@
               <input id="username" name="username" type="text" autocomplete="off" autocapitalize="off" class="config-input" style="width:100%;" required>
               <div class="auth-autocomplete-list" id="listaDocentes" hidden></div>
             </div>
-            <small class="auth-hint">Empieza a escribir y tocá tu nombre en la lista tal cual aparece (puede tener espacios u otros caracteres extra).</small>
+            <small class="auth-hint">Escribí al menos 3 letras de tu nombre o apellido y tocá la opción que te corresponda tal cual aparece.</small>
           </div>
           <div class="auth-field">
             <label for="password">Contraseña</label>
@@ -66,6 +66,10 @@
 {% endif %}
 <script>
 (function () {
+    // Mínimo de letras antes de mostrar sugerencias: menos que esto mostraría de entrada
+    // (o con solo 1-2 letras) una porción grande del padrón de docentes a cualquiera sin
+    // sesión - con 3 ya alcanza para que alguien con un nombre corto llegue a escribirlo.
+    var MIN_CARACTERES = 3;
     var nombres = {{ nombres_profesores|safe }};
     var input = document.getElementById('username');
     var lista = document.getElementById('listaDocentes');
@@ -76,9 +80,12 @@
 
     function pintar(filtro) {
         var texto = filtro.trim().toLowerCase();
-        var coincidencias = texto
-            ? nombres.filter(function (n) { return n.toLowerCase().indexOf(texto) !== -1; })
-            : nombres;
+        if (texto.length < MIN_CARACTERES) {
+            lista.hidden = true;
+            lista.innerHTML = '';
+            return;
+        }
+        var coincidencias = nombres.filter(function (n) { return n.toLowerCase().indexOf(texto) !== -1; });
         coincidencias = coincidencias.slice(0, 50);
         if (!coincidencias.length) {
             lista.hidden = true;
@@ -89,6 +96,9 @@
             return '<div class="auth-autocomplete-item">' + escapeTexto(n) + '</div>';
         }).join('');
         lista.hidden = false;
+        // En celular, el teclado virtual puede tapar la lista si quedó debajo del borde
+        // visible - esto fuerza que la página se desplace lo justo para que se vea.
+        lista.scrollIntoView({ block: 'nearest' });
     }
 
     input.addEventListener('focus', function () { pintar(input.value); });

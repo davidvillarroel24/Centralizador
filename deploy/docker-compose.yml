@@ -46,7 +46,13 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      DJANGO_ALLOWED_HOSTS: ${DOMINIO}
+      # "localhost" agregado para que el healthcheck de abajo (corre DENTRO del contenedor,
+      # pide con Host: localhost) no reciba un 400 de Django por host no permitido - sin
+      # esto, Docker marcaba el contenedor "unhealthy" todo el tiempo (verificado
+      # 2026-11-29: curl al healthcheck devolvia 400, "DisallowedHost"), aunque los usuarios
+      # reales (que llegan con el dominio real) nunca lo notaran directo. El riesgo de
+      # agregarlo es nulo: nadie de afuera puede resolver "localhost" hacia este servidor.
+      DJANGO_ALLOWED_HOSTS: ${DOMINIO},localhost
       DJANGO_CSRF_TRUSTED_ORIGINS: https://${DOMINIO}
     volumes:
       # data/raw/*.json (tareas, estudiantes, y los 3 pesados de carreras) no

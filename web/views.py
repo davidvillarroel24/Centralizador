@@ -2195,7 +2195,7 @@ def estudiante_avances(request, estudiante_id):
     if not estudiante:
         return JsonResponse({'error': 'No se encontró ese estudiante.'}, status=404)
 
-    materias_qs = materias_visibles(request.user) if not es_administrador(request.user) else Materia.objects.all()
+    materias_qs = materias_visibles(request.user)
     entregas = (
         Entrega.objects.filter(estudiante=estudiante, tarea__unidad__materia__in=materias_qs)
         .select_related('tarea__unidad__materia')
@@ -2208,10 +2208,16 @@ def estudiante_avances(request, estudiante_id):
     # unica que queda en la lista una vez filtrado).
     materias_filtro = sorted(
         (
-            {'id': mid, 'nombre': f'{nombre} ({gestion})' + ('' if activo else ' - inhabilitada')}
-            for mid, nombre, gestion, activo in Materia.objects.filter(
+            {
+                'id': mid,
+                # grupo/turno siempre al final: dos materias con el mismo nombre y gestión
+                # pero distinto paralelo/turno antes se veían idénticas en el dropdown, sin
+                # forma de saber cuál era cuál (reportado 2026-11-30).
+                'nombre': f'{nombre} ({gestion}) - {grupo}/{turno}' + ('' if activo else ' - inhabilitada'),
+            }
+            for mid, nombre, gestion, grupo, turno, activo in Materia.objects.filter(
                 unidades__tareas__entregas__estudiante=estudiante, pk__in=materias_qs
-            ).distinct().values_list('id', 'nombre', 'gestion', 'activo')
+            ).distinct().values_list('id', 'nombre', 'gestion', 'grupo', 'turno', 'activo')
         ),
         key=lambda m: m['nombre'],
     )
@@ -2251,7 +2257,7 @@ def docente_avances(request, profesor_id):
     if not docente:
         return JsonResponse({'error': 'No se encontró ese docente.'}, status=404)
 
-    materias_qs = materias_visibles(request.user) if not es_administrador(request.user) else Materia.objects.all()
+    materias_qs = materias_visibles(request.user)
     materias_docente = docente.materias.filter(pk__in=materias_qs).order_by('nombre', '-gestion')
 
     materia_id = request.GET.get('materia_id')
@@ -2288,13 +2294,14 @@ def docente_avances(request, profesor_id):
         'archivos_tarea': _archivos_lista(t.archivos_tarea.all(), 'tarea'),
     } for t in tareas if _fecha_texto_en_rango(*campos_a_chequear(t), inicio=fecha_inicio, fin=fecha_fin)]
 
-    # Nombre + gestión en el label para distinguir materias con el mismo nombre en
-    # distintas gestiones, y "(inhabilitada)" para las que ya no están activas - antes el
-    # dropdown las mostraba todas iguales, sin forma de saber cuál era cuál (2026-11-24).
+    # Nombre + gestión + grupo/turno en el label para distinguir materias con el mismo
+    # nombre en distintas gestiones o distinto paralelo/turno, y "(inhabilitada)" para las
+    # que ya no están activas - antes el dropdown las mostraba todas iguales, sin forma de
+    # saber cuál era cuál (2026-11-24, ampliado a grupo/turno 2026-11-30).
     materias_filtro = [
         {
             'id': m.id,
-            'nombre': f'{m.nombre} ({m.gestion})' + ('' if m.activo else ' - inhabilitada'),
+            'nombre': f'{m.nombre} ({m.gestion}) - {m.grupo}/{m.turno}' + ('' if m.activo else ' - inhabilitada'),
         }
         for m in docente.materias.filter(pk__in=materias_qs).order_by('nombre', '-gestion')
     ]
@@ -2342,7 +2349,7 @@ def materia_avances(request, materia_id):
     if not materia:
         return JsonResponse({'error': 'No se encontró esa materia.'}, status=404)
 
-    materias_qs = materias_visibles(request.user) if not es_administrador(request.user) else Materia.objects.all()
+    materias_qs = materias_visibles(request.user)
     if materia.id not in materias_qs.values_list('id', flat=True):
         return JsonResponse({'error': 'No tenés acceso a esa materia.'}, status=403)
 
@@ -2640,7 +2647,7 @@ def alertas_view(request):
     detalles = {}
     anio = request.GET.get('anio') or ''
     try:
-        materias_qs = materias_visibles(request.user) if not es_administrador(request.user) else Materia.objects.all()
+        materias_qs = materias_visibles(request.user)
         if anio:
             materias_qs = materias_qs.filter(gestion=anio)
 
@@ -2688,7 +2695,7 @@ def sobrecarga_detalle_estudiante(request, estudiante_id):
     if not estudiante:
         return JsonResponse({'error': 'No se encontró ese estudiante.'}, status=404)
 
-    materias_qs = materias_visibles(request.user) if not es_administrador(request.user) else Materia.objects.all()
+    materias_qs = materias_visibles(request.user)
     anio = request.GET.get('anio') or ''
     if anio:
         materias_qs = materias_qs.filter(gestion=anio)

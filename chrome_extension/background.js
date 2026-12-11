@@ -2,7 +2,7 @@
 // No persiste nada - cada mensaje dispara una lectura fresca de la cookie y la devuelve
 // una sola vez al content script que la pidio.
 
-const MOODLE_URL = "https://moodle-108854-0.cloudclusters.net";
+const MOODLE_URL = "https://tecbamoodle.com";
 const COOKIE_NAME = "MoodleSession";
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

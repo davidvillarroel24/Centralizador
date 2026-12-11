@@ -19,7 +19,7 @@
   },
   "permissions": ["cookies"],
   "host_permissions": [
-    "https://moodle-108854-0.cloudclusters.net/*",
+    "https://tecbamoodle.com/*",
     "https://centralizador-tecba.duckdns.org/*",
     "http://localhost:8000/*",
     "http://127.0.0.1:8000/*"

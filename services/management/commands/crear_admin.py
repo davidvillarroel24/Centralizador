@@ -28,7 +28,7 @@ class Command(BaseCommand):
             nombre=username,
             defaults={
                 'moodle_id': MOODLE_ID_PLACEHOLDER,
-                'url': f'https://moodle-108854-0.cloudclusters.net/user/view.php?id={MOODLE_ID_PLACEHOLDER}',
+                'url': f'https://tecbamoodle.com/user/view.php?id={MOODLE_ID_PLACEHOLDER}',
             },
         )
         self.stdout.write(

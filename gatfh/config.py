@@ -63,7 +63,7 @@ JSON_CONFIG_TAREAS=os.path.join(CONFIG_DIR, "config_tareas.json")
 DB_PATH = os.path.join(DATA_DIR, "moodle_relacional.db")
 
 # Base URL
-BASE_URL = os.environ.get("MOODLE_BASE_URL", "https://moodle-108854-0.cloudclusters.net")
+BASE_URL = os.environ.get("MOODLE_BASE_URL", "https://tecbamoodle.com")
 
 # Cookie de sesion de Moodle - SOLO como comodidad para scripts/CLI locales de un unico
 # usuario (services/utils/run_scraping.py). Las vistas web nunca deben leer esto: cada

@@ -1,4 +1,3 @@
-#Funciones para listar cursos.
 from bs4 import BeautifulSoup
 
 def obtener_cursos(moodle_session):

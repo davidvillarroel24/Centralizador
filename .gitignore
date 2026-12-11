@@ -54,6 +54,10 @@ out2.txt
 # parte del repo) - se coló entera por accidente en un commit el 2026-11-12
 /scratchpad/
 
+# Espejo de solo comentarios (generado por generar_espejo_comentarios), para revisar
+# antes de limpiar comentarios del codigo real - no es parte del repo.
+/espejo_comentarios/
+
 # Editor / SO
 .vscode/
 *.swp

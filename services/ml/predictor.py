@@ -1,8 +1,3 @@
-"""Inferencia en vivo con los modelos ya entrenados (ver §11 del README): carga los
-.joblib una sola vez por proceso de gunicorn (no por request) y arma las features con
-services/ml/features.py - las mismas funciones que usa exportar_dataset_ml.py para el
-entrenamiento, para que entrenamiento e inferencia nunca calculen "lo mismo" de dos
-formas distintas."""
 from datetime import datetime
 
 import joblib
@@ -25,10 +20,6 @@ def _cargar_modelos():
 
 
 def _tareas_abiertas():
-    """Entregas de tareas tipo 'assign' TODAVÍA ABIERTAS (cierre en el futuro), de
-    materias activas - el universo sobre el que se aplica el modelo de acumulación. Una
-    tarea sin fecha de cierre se descarta (dia_semana_cierre/hora_cierre no se pueden
-    calcular sin ella)."""
     ahora = datetime.now()
     entregas = list(
         Entrega.objects.filter(tarea__tipo='assign', tarea__unidad__materia__activo=True)
@@ -46,9 +37,6 @@ def _tareas_abiertas():
 
 
 def predicciones_acumulacion():
-    """[(estudiante_id, tarea_id, probabilidad), ...] para cada tarea todavía abierta,
-    usando el historial de tareas YA CERRADAS de cada estudiante hasta ahora (mismo
-    acumulador que el entrenamiento, evaluado al final en vez de fila a fila)."""
     _cargar_modelos()
     historiales = features.cargar_entregas_cerradas()
     abiertas = _tareas_abiertas()
@@ -69,11 +57,6 @@ def predicciones_acumulacion():
 
 
 def predicciones_inactividad():
-    """[(estudiante_id, probabilidad), ...] para cada estudiante con al menos una entrega
-    real, evaluando su ÚLTIMA entrega conocida - la única donde todavía no se sabe si va a
-    tardar 14+ días en la próxima. anticipacion_horas usa el PROMEDIO histórico del
-    estudiante (decisión 2026-11-23): en vivo no hay una tarea "actual" equivalente a la
-    que usa el entrenamiento para esa feature puntual."""
     _cargar_modelos()
     historiales = features.cargar_entregas_cerradas()
 

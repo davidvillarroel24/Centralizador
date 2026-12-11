@@ -1,19 +1,3 @@
-"""Construcción de datos + generación de Excel/PDF para la pantalla de Reportes
-(web/views.py::reportes_view y reportes_descargar). Tres reportes, cada uno con la misma
-pareja de writers genéricos (generar_excel/generar_pdf) para no duplicar el armado del
-archivo tres veces:
-
-- 'acceso': último acceso de docentes/estudiantes, general o por materia. AccesoCurso solo
-  trae el texto crudo que manda Moodle ("343 días 13 horas", "ahora", "Nunca") - no hay
-  timestamp real guardado - así que se aproxima la fecha real restando ese texto parseado
-  a AccesoCurso.actualizado (el momento en que se extrajo/importó esa fila). Por eso el
-  reporte aclara que la fecha es aproximada, calculada al momento de la última extracción
-  de "último acceso" para esa materia - no es la hora exacta en que esa persona entró.
-- 'tareas': tareas (Tarea.tipo='assign') que cada docente publicó, agrupadas por materia/
-  unidad (tema).
-- 'material': material de apoyo (Tarea.tipo='url' - enlaces y archivos que no son
-  entregables, ver import_to_db.py) que cada docente subió, mismo agrupamiento.
-"""
 import re
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -29,9 +13,6 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 
 from data.models import AccesoCurso, Estudiante, Materia, Profesor, Tarea, Unidad
 
-# Paleta institucional para Excel/PDF (pedida 2026-11-27): encabezado en el rojo-naranja
-# más fuerte, bandas alternadas de filas en el tono más claro, para que los reportes
-# descargados se vean consistentes con el resto de la identidad visual de la app.
 COLOR_ENCABEZADO = 'D94423'
 COLOR_BANDA_CLARA = 'FBE8DC'
 COLOR_BORDE = '0D0D0D'
@@ -55,8 +36,6 @@ def _sin_acentos(texto):
 
 
 def parsear_ultimo_acceso(texto):
-    """"351 días 17 horas" -> timedelta(...). None si no se pudo interpretar (vacío,
-    "Nunca", formato inesperado)."""
     if not texto:
         return None
     texto = _sin_acentos(texto.strip().lower())
@@ -79,11 +58,6 @@ UMBRAL_INACTIVIDAD_ESTATICA_DIAS = 30
 
 
 def _accesos_estudiantes_con_fecha_aprox(materias_qs):
-    """[(estudiante, materia, fecha_aprox), ...] - acceso REAL (no proxy de entregas, a
-    diferencia del modelo de inactividad) de cada estudiante a cada materia, aproximando
-    la fecha igual que datos_reporte_acceso(): AccesoCurso solo trae el texto relativo que
-    mandó Moodle ("343 días 13 horas"), así que se resta ese delta a
-    AccesoCurso.actualizado (el momento en que se extrajo esa fila)."""
     accesos = AccesoCurso.objects.filter(materia__in=materias_qs).select_related('materia')
     estudiantes_por_id = {e.moodle_userid: e for e in Estudiante.objects.all()}
 
@@ -91,7 +65,7 @@ def _accesos_estudiantes_con_fecha_aprox(materias_qs):
     for acceso in accesos:
         estudiante = estudiantes_por_id.get(acceso.moodle_userid)
         if not estudiante:
-            continue  # en el padrón de Moodle pero todavía no importado como Estudiante
+            continue
         delta = parsear_ultimo_acceso(acceso.ultimo_acceso)
         if delta is None:
             continue
@@ -100,10 +74,6 @@ def _accesos_estudiantes_con_fecha_aprox(materias_qs):
 
 
 def estudiantes_inactivos_por_materia(materias_qs, umbral_dias=UMBRAL_INACTIVIDAD_ESTATICA_DIAS):
-    """[{'estudiante_id', 'estudiante_nombre', 'materia', 'dias_inactivo'}, ...] - un
-    estudiante puede entrar seguido a una materia y no entrar hace rato a otra; esto
-    reporta cada (estudiante, materia) por separado, a diferencia de la versión "general"
-    (ver estudiantes_inactivos_general) que mira su acceso más reciente entre todas."""
     ahora = datetime.now(timezone.utc)
     filas = []
     for estudiante, materia, fecha_aprox in _accesos_estudiantes_con_fecha_aprox(materias_qs):
@@ -119,9 +89,6 @@ def estudiantes_inactivos_por_materia(materias_qs, umbral_dias=UMBRAL_INACTIVIDA
 
 
 def estudiantes_inactivos_general(materias_qs, umbral_dias=UMBRAL_INACTIVIDAD_ESTATICA_DIAS):
-    """Por estudiante, el acceso MÁS RECIENTE entre TODAS sus materias (puede no entrar a
-    varias pero sí a una en particular, seguido) - solo cuenta como inactivo "en general"
-    si ni siquiera esa más reciente supera el umbral."""
     ahora = datetime.now(timezone.utc)
     mas_reciente_por_estudiante = {}
     for estudiante, _materia, fecha_aprox in _accesos_estudiantes_con_fecha_aprox(materias_qs):
@@ -146,10 +113,6 @@ def estudiantes_inactivos_general(materias_qs, umbral_dias=UMBRAL_INACTIVIDAD_ES
 
 
 def _filtrar_por_busqueda(filas, q):
-    """Mismo criterio que el cuadro de búsqueda global de DataTables en la pantalla (busca
-    como texto en cualquier columna) - para que "Descargar Excel/PDF" baje lo que se está
-    viendo filtrado/buscado en ese momento, no todo el reporte sin filtrar (decisión
-    2026-11-28). Sin `q`, no filtra nada."""
     if not q:
         return filas
     q = q.strip().lower()
@@ -171,21 +134,12 @@ def datos_reporte_acceso(materias_qs, rol='todos', materia_id='', q=''):
         es_docente = acceso.moodle_userid in profesores_por_id
         es_estudiante = acceso.moodle_userid in estudiantes_por_id
         if not es_docente and not es_estudiante:
-            # Aparece en el padrón de Moodle (ya se corrió "4. Extraer e importar último
-            # acceso") pero todavía no se importó como Profesor ni Estudiante en este
-            # sistema (falta correr "3. Importar estudiantes"/"Importar profesores" para
-            # esa materia). Antes se mostraba como "(sin identificar, id X)", pero eso se
-            # leía como un error grave en vez de "todavía falta un paso" - se oculta hasta
-            # que se importe (decisión 2026-11-28).
             continue
         if rol == 'docente' and not es_docente:
             continue
         if rol == 'estudiante' and not es_estudiante:
             continue
 
-        # Una misma persona puede estar en ambas tablas a la vez (ej. un docente que
-        # tambien aparece como estudiante en otro curso) - el rol mostrado refleja TODO lo
-        # que es, no solo el que se uso para decidir si entra en el filtro.
         roles_fila = []
         if es_docente:
             roles_fila.append('Docente')
@@ -211,16 +165,6 @@ def datos_reporte_acceso(materias_qs, rol='todos', materia_id='', q=''):
 
 
 def datos_reporte_contenido(materias_qs, tipo, docente_id='', q=''):
-    """tipo='assign' -> tareas asignadas; tipo='url' -> material de apoyo. Mismo
-    agrupamiento Docente -> Materia -> Unidad para ambos.
-
-    FIX N+1 (encontrado 2026-11-24, /reportes/ tardaba varios segundos): antes se hacía
-    prefetch_related('unidades__tareas__archivos_tarea') y después, por cada unidad,
-    `unidad.tareas.filter(tipo=tipo)` - agregarle un .filter() a un manager ya prefetcheado
-    hace que Django ignore el cache y vuelva a consultar la base, una vez por unidad (282
-    unidades x 2 tipos de reporte = miles de queries de más). Ahora el filtro por tipo (y
-    el order_by de ambos niveles) va DENTRO del Prefetch, así entra en el mismo query
-    prefetcheado de una sola vez."""
     docentes = Profesor.objects.filter(materias__in=materias_qs).distinct().order_by('nombre')
     if docente_id:
         docentes = docentes.filter(pk=docente_id)
@@ -241,14 +185,6 @@ def datos_reporte_contenido(materias_qs, tipo, docente_id='', q=''):
                     if tipo == 'assign':
                         extra = tarea.cierre
                     else:
-                        # BUG (encontrado 2026-11-10): antes esto siempre mostraba
-                        # tarea.url (la pagina de Moodle de ese material), nunca el link
-                        # externo real que el docente puso (Drive, YouTube, etc.) - esa
-                        # extraccion no existia todavia (ver scraping/scrapers/
-                        # materiales.py). Ahora prefiere url_entrega (el link externo) y,
-                        # si no hay, el archivo propio (ArchivoTarea) cuando el material
-                        # es solo un archivo subido sin link - tarea.url queda de ultimo
-                        # recurso (ej. un cuestionario, que no tiene ninguna de las dos).
                         archivos = list(tarea.archivos_tarea.all())
                         archivo = archivos[0] if archivos else None
                         extra = tarea.url_entrega or (archivo.url if archivo else None) or tarea.url
@@ -327,10 +263,6 @@ def generar_excel_reporte(tipo, filas):
 
 
 def _texto_quebrable(texto, cada=40):
-    """Un token sin espacios más largo que `cada` (típicamente una URL) nunca se corta solo
-    al ajustar el Paragraph de reportlab - se queda recto y se sale de su columna. Le mete
-    un espacio de ancho cero cada tantos caracteres para darle puntos de corte, sin cambiar
-    cómo se ve ni se copia el texto."""
     partes = []
     for palabra in texto.split(' '):
         if len(palabra) > cada:
@@ -355,10 +287,6 @@ def generar_pdf_reporte(tipo, filas):
     )
 
     columnas = info['columnas']
-    # Columnas de igual ancho, repartiendo todo el espacio disponible entre márgenes - el
-    # texto se envuelve dentro de cada celda (Paragraph) en vez de expandir la columna más
-    # allá de la página, que era lo que cortaba la primera/última columna (bug reportado
-    # 2026-11-27, ver captura: "nidad" en vez de "Unidad").
     ancho_columna = (pagina[0] - 2 * margen) / len(columnas)
 
     def celda(fila, clave, estilo):

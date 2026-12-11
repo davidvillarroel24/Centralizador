@@ -1,14 +1,10 @@
 #!/usr/bin/env python
-"""Django's command-line utility for administrative tasks."""
 import os
 import sys
 
 
 def main():
-    """Run administrative tasks."""
     if sys.platform == 'win32':
-        # La consola de Windows usa cp1252 por defecto, que no soporta caracteres
-        # como los emojis/checkmarks que se usan en varios prints del proyecto.
         sys.stdout.reconfigure(encoding='utf-8')
         sys.stderr.reconfigure(encoding='utf-8')
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'gatfh.settings')

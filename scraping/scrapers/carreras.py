@@ -1,4 +1,3 @@
-#Funciones para listar cursos.
 from bs4 import BeautifulSoup
 from gatfh.config import BASE_URL
 
@@ -10,11 +9,8 @@ def obtener_categorias(moodle_session):
     url = "/course/index.php"
     resp = moodle_session.get_category(url)
 
-    html = str(resp)#.content  # o resp.content dependiendo de tu implementación
+    html = str(resp)
 
-    # Guardar HTML para debug
-    #with open("carreras_debug.html", "w", encoding="utf-8") as f:    
-    #    f.write(html)
 
     return html
 
@@ -62,13 +58,11 @@ def cargar_categoria_completa(moodle, url, categoria):
 
         cursos = soup.select(".coursebox, .course-card-view")
 
-        # si ya no hay cursos → terminar
         if not cursos:
             break
 
         htmls.append(html)
 
-        # si vienen menos de 20 probablemente es la última
         if len(cursos) < 20:
             break
 
@@ -112,7 +106,6 @@ def procesar_datos(categorias_html):
         nombre = item["categoria"]["nombre"]
         htmls = item["htmls"]
 
-        # 🔥 FILTRO CLAVE
         if not es_categoria_final(nombre):
             continue
 
@@ -120,7 +113,6 @@ def procesar_datos(categorias_html):
 
         materias = []
 
-        # 🔥 recorrer todas las páginas
         for html in htmls:
 
             cursos = extraer_cursos(html)
@@ -128,11 +120,9 @@ def procesar_datos(categorias_html):
             if cursos:
                 materias.extend(cursos)
 
-        # evitar categorías vacías
         if not materias:
             continue
 
-        # 🔥 eliminar duplicados si Moodle repite cursos
         materias_unicas = []
         vistos = set()
 
@@ -169,7 +159,6 @@ def extraer_cursos(html):
     cursos = []
     vistos = set()
 
-    # busca enlaces de cursos
     links = soup.find_all("a", href=lambda x: x and "course/view.php?id=" in x)
 
     for link in links:
@@ -177,16 +166,13 @@ def extraer_cursos(html):
             nombre = link.text.strip()
             url = link["href"]
             
-        # evitar duplicados raros
         if not nombre:
             continue
 
-        # 🔥 evitar duplicados
         if url in vistos:
             continue
         vistos.add(url)
 
-        # intentar encontrar profesor cercano
         profesor = None
 
         parent = link.find_parent("div", class_="course-card-view")
@@ -209,7 +195,6 @@ def extraer_cursos(html):
 
                         profesor_id = None
 
-                        # 🔥 extraer id del docente desde la URL
                         if url_profesor and "id=" in url_profesor:
                             profesor_id = url_profesor.split("id=")[1].split("&")[0]
 

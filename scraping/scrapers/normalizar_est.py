@@ -6,7 +6,6 @@ def parsear_calificacion(texto):
         return None, None
 
     try:
-        # Extrae números tipo "100,00 / 100,00"
         numeros = re.findall(r"[\d,]+", texto)
 
         if len(numeros) >= 2:
@@ -37,7 +36,6 @@ def transformar_estudiantes(estudiantes_json):
             userid = int(item["userid"])
             nombre = item["nombre"]
 
-            # ID de tarea (desde link)
             tarea_id = extraer_id_desde_url(item.get("link_calificar", ""))
 
             nota, maximo = parsear_calificacion(item.get("calificacion_final"))

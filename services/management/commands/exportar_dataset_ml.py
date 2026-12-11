@@ -26,7 +26,6 @@ class Command(BaseCommand):
         filas_inact = self._dataset_inactividad(entregas_por_estudiante)
         self._reportar(filas_acum, filas_inact)
 
-    # ---------------------------------------------------------- modelo 1: acumulacion --
     def _dataset_acumulacion(self, entregas_por_estudiante):
         filas = []
         for estudiante_id, entregas in entregas_por_estudiante.items():
@@ -62,19 +61,12 @@ class Command(BaseCommand):
                 writer.writerows(filas)
         return filas
 
-    # ---------------------------------------------------------- modelo 2: inactividad -
     def _dataset_inactividad(self, entregas_por_estudiante):
-        """Usa las fechas en que cada estudiante efectivamente entrego algo como eventos
-        de 'acceso simulado' (entregar una tarea exige haber entrado a Moodle) para medir
-        brechas de inactividad a lo largo de su propio historial, sin depender de
-        AccesoCurso (que solo tiene una lectura actual, no historica). Limitacion a
-        documentar: esto solo ve accesos que terminaron en una entrega, no cada visita a
-        la plataforma - subestima la actividad real, nunca la sobreestima."""
         filas = []
         for estudiante_id, entregas in entregas_por_estudiante.items():
             eventos = features.eventos_de_acceso_simulado(entregas)
             if len(eventos) < 2:
-                continue  # no hay "siguiente evento" con que medir una brecha
+                continue
 
             for i in range(len(eventos) - 1):
                 actual, siguiente = eventos[i], eventos[i + 1]
@@ -103,7 +95,6 @@ class Command(BaseCommand):
                 writer.writerows(filas)
         return filas
 
-    # ------------------------------------------------------------------ reporte -------
     def _reportar(self, filas_acum, filas_inact):
         self.stdout.write(self.style.SUCCESS(
             f"dataset_riesgo_acumulacion.csv: {len(filas_acum)} fila(s) en "

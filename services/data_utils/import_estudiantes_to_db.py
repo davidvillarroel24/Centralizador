@@ -9,14 +9,6 @@ CALIFICACION_FINAL_RE = re.compile(r'(\d+[.,]\d+)\s*/\s*(\d+[.,]\d+)')
 
 
 def parsear_calificacion_final(calificacion_final):
-    """Extrae (nota, nota_maxima) de calificacion_final ('16,70 / 100,00' -> (16.70, 100.00)).
-
-    calificacion_final es el campo seguro para parsear: solo tiene numeros y el separador
-    "/" entre nota asignada y nota maxima (a diferencia de `calificacion`, que trae pegado
-    el texto del boton de Moodle, ej. 'Calificar16,70 / 100,00'). Cuando la tarea todavia
-    no fue calificada, Moodle lo deja en '-'; eso (o cualquier otro formato inesperado) debe
-    devolver (None, None) en vez de guardar basura que despues rompa el calculo de notas en
-    'Generar Excel' - es la seguridad que faltaba."""
     if not calificacion_final:
         return None, None
     match = CALIFICACION_FINAL_RE.search(calificacion_final)
@@ -31,9 +23,6 @@ def parsear_calificacion_final(calificacion_final):
 
 
 def import_estudiantes_from_json():
-    """Importa estudiantes y entregas desde el JSON generado por el scraper hacia los modelos.
-    Estructura esperada: [{"id": tarea_moodle_id, "estudiantes": [...], ...}]
-    """
     try:
         estudiantes_raw = cargarjson.cargar_estudiantes()
     except Exception as e:
@@ -62,10 +51,6 @@ def import_estudiantes_from_json():
                 created['skipped'] += 1
                 continue
 
-            # Sin email (la cuenta que extrajo no tiene permiso para ver esa columna, ej. un
-            # Decano): Estudiante.email es obligatorio y unico, asi que no se puede crear uno
-            # nuevo - pero si ya existe por otra extraccion, la entrega se guarda igual en vez
-            # de perderse.
             if not email:
                 estudiante = Estudiante.objects.filter(moodle_userid=int(userid)).first()
                 if not estudiante:
@@ -73,7 +58,6 @@ def import_estudiantes_from_json():
                     continue
                 email = estudiante.email
 
-            # Crear o actualizar estudiante
             try:
                 estudiante, created_e = Estudiante.objects.get_or_create(
                     moodle_userid=int(userid),
@@ -82,7 +66,6 @@ def import_estudiantes_from_json():
                 if created_e:
                     created['estudiantes'] += 1
                 else:
-                    # actualizar si cambió nombre o email
                     if estudiante.nombre != nombre or estudiante.email != email:
                         estudiante.nombre = nombre
                         estudiante.email = email
@@ -95,7 +78,6 @@ def import_estudiantes_from_json():
             calificacion_final_raw = est_data.get('calificacion_final')
             nota, nota_maxima = parsear_calificacion_final(calificacion_final_raw)
 
-            # Crear o actualizar entrega
             try:
                 entrega, created_ent = Entrega.objects.get_or_create(
                     tarea=tarea,
@@ -117,7 +99,6 @@ def import_estudiantes_from_json():
                 if created_ent:
                     created['entregas'] += 1
                 else:
-                    # actualizar entrega
                     entrega.estado = est_data.get('estado', entrega.estado)
                     entrega.calificacion = est_data.get('calificacion', entrega.calificacion)
                     entrega.nota = nota
@@ -139,11 +120,6 @@ def import_estudiantes_from_json():
 
 
 def guardar_archivos_entrega(entrega, nombres, urls):
-    """archivos/archivosurl vienen del scraper como 2 listas paralelas (mismo indice =
-    mismo archivo, ver detallesprofesores.py) en vez de una lista de dicts como
-    ArchivoTarea - se emparejan acá. update_or_create por (entrega, nombre) en vez de
-    borrar y recrear, para no perder el id de un archivo que ya estaba si se vuelve a
-    importar la misma entrega (ej. una re-extracción)."""
     for nombre, url in zip(nombres, urls):
         if not nombre or not url:
             continue

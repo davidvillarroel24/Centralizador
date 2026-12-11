@@ -1,12 +1,3 @@
-"""Reempaqueta esta carpeta en el .zip que se sirve desde /configuracion/ (botón
-"Descargar extensión"). Correr esto SIEMPRE que se toque background.js, content_script.js
-o manifest.json - si no, el .zip descargable queda desactualizado y la extensión instalada
-desde ahí deja de coincidir con lo que espera la página (justo lo que pasó el 2026-10-22:
-el .zip tenía el content_script.js viejo, basado en un textarea que ya no existe).
-
-Uso (desde la raíz del repo o desde esta carpeta, da igual):
-    python chrome_extension/empaquetar.py
-"""
 
 import os
 import zipfile

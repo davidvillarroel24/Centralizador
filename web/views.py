@@ -66,12 +66,6 @@ ROLES_GESTION = (PerfilUsuario.ADMINISTRADOR, PerfilUsuario.DECANO)
 
 
 def extension_version():
-    """Lee la version actual de chrome_extension/manifest.json, para mostrarla en
-    Configuración y - mas importante - para usarla como cache-buster (?v=X.Y.Z) en el link
-    de descarga del .zip. Sin esto, el navegador puede seguir sirviendo una copia vieja del
-    .zip cacheada de una descarga anterior, aunque el archivo en el servidor ya haya
-    cambiado (fue justo lo que paso el 2026-10-22: el .zip del servidor ya estaba
-    actualizado, pero Chrome seguia devolviendo la version cacheada de la misma URL)."""
     from django.conf import settings
     ruta = settings.BASE_DIR / 'chrome_extension' / 'manifest.json'
     try:
@@ -96,21 +90,8 @@ MESES = {
 }
 
 def load_courses():
-    """Carga los cursos (Materia) desde Postgres en vez del JSON legado.
-
-    El resto del dashboard (selección de cursos, filtrado de tareas por
-    asignatura) sigue trabajando con dicts {id, asignatura, url} para no
-    tener que tocar el pipeline de scraping basado en cursos.json.
-    """
-    # BUG (encontrado 2026-11-07): esta funcion es la base del selector de cursos para
-    # extraer (dashboard), y es anterior a Materia.activo (eliminacion logica) - nunca se le
-    # agrego el filtro cuando se agrego esa funcion, asi que una materia inhabilitada seguia
-    # apareciendo ahi para elegir, aunque ya no se vea en Materias/Estudiantes/Reportes.
     materias = Materia.objects.filter(activo=True).select_related('carrera').prefetch_related('profesores').order_by('nombre')
 
-    # Estudiantes por materia (via AccesoCurso, el padron real de /user/index.php - ver
-    # "3b. Extraer último acceso"), para el buscador. Son pocas filas (decenas, no miles)
-    # asi que se resuelve siempre, sin volverlo condicional a si hay busqueda o no.
     estudiante_nombre_por_userid = dict(Estudiante.objects.values_list('moodle_userid', 'nombre'))
     estudiantes_por_materia = defaultdict(list)
     for materia_id, userid in AccesoCurso.objects.filter(
@@ -146,8 +127,6 @@ def get_current_profesor(request):
     except Exception:
         return None
 
-    # Compatibilidad con cuentas creadas antes de vincular Profesor.user:
-    # se resuelve por nombre una unica vez y se deja el vinculo guardado.
     nombre_usuario = request.user.get_full_name() or request.user.username
     nombre_usuario = nombre_usuario.strip()
     if not nombre_usuario:
@@ -163,10 +142,6 @@ def get_current_profesor(request):
     except Exception:
         return None
 
-    # Un Administrador no tiene por qué ser un docente real dado de alta en Moodle, pero
-    # igual necesita guardar SU cookie de Moodle para poder extraer datos (como cualquier
-    # Decano/Docente) - si no hay ningún Profesor para vincularle, se le crea uno propio con
-    # un moodle_id ficticio (negativo, mismo patrón que el de Visitante) solo para eso.
     if es_administrador(request.user):
         profesor, _ = Profesor.objects.get_or_create(
             user=request.user,
@@ -215,9 +190,6 @@ def register_view(request):
                 profesor.user = user
                 profesor.save(update_fields=['user'])
             login(request, user)
-            # La cookie de Moodle ya no se pide acá: se captura con la extensión
-            # desde la pantalla de extracción, la primera vez que haga falta. Primero se
-            # muestra la guía de uso, que empieza en Configuración.
             return redirect(url_guia_uso())
     context = {
         'message': message,
@@ -228,9 +200,6 @@ def register_view(request):
 
 
 def login_view(request):
-    # Sin esto, un usuario que ya tiene sesión iniciada (volvió a "/" o "/login/" sin
-    # cerrar sesión) veía el formulario de login igual, con el sidebar de fondo ya
-    # logueado detrás - confuso, y un submit ahí ni hacía falta.
     if request.user.is_authenticated:
         return redirect('resumen')
     error = None
@@ -240,10 +209,6 @@ def login_view(request):
     ).replace('</', '<\\/')
     if request.method == 'POST':
         if request.POST.get('accion') == 'visitante':
-            # No pide usuario/contraseña: si el admin lo habilito en Configuración, este
-            # boton loguea directo a la cuenta compartida de solo lectura (ver
-            # get_or_crear_visitante_compartido). Se revalida el flag aca tambien (no solo
-            # ocultando el boton en el template) por si alguien arma el POST a mano.
             if not visitante_habilitado:
                 error = 'El acceso de Visitante no está habilitado ahora mismo.'
             else:
@@ -253,13 +218,6 @@ def login_view(request):
             username = request.POST.get('username', '').strip()
             password = request.POST.get('password', '').strip()
             user = authenticate(request, username=username, password=password)
-            # El chequeo de "coincide con un docente" es para el flujo de autoregistro
-            # (ver register_view): ahí el username SE ELIGE igual al nombre del Profesor en
-            # Moodle. Un Decano siempre nace de un Profesor que ya se autoregistró así
-            # (gestionar_rol_docente exige profesor.user, nunca crea una cuenta nueva), asi
-            # que su username siempre va a coincidir solo y no necesita esta excepcion. El
-            # unico caso real que SI la necesita es el Administrador inicial, creado directo
-            # (no autoregistrado) y sin ningun Profesor que pueda coincidirle.
             es_admin_sin_docente = PerfilUsuario.objects.filter(
                 user=user, rol=PerfilUsuario.ADMINISTRADOR,
             ).exists() if user else False
@@ -284,8 +242,6 @@ def url_guia_uso():
 
 
 def tour_pendiente(request):
-    """La guía de uso se muestra sola mientras el usuario no la haya terminado o cerrado.
-    Solo para roles que pueden extraer (un Visitante no ve Configuración ni Extracción)."""
     if get_rol(request.user) not in ROLES_STAFF:
         return False
     profesor = get_current_profesor(request)
@@ -293,8 +249,6 @@ def tour_pendiente(request):
 
 
 def contexto_tour(iniciar):
-    """Datos para web/static/web/tour.js. `iniciar`: 'configuracion' (pasos 1-4),
-    'extraccion' (pasos 5-10) o None (la página no arranca la guía)."""
     return {
         'iniciar': iniciar,
         'url_visto': reverse('tour_visto'),
@@ -306,7 +260,6 @@ def contexto_tour(iniciar):
 @login_required
 @require_http_methods(['POST'])
 def tour_visto(request):
-    """La guía se terminó o se cerró: no se vuelve a mostrar sola (sí desde el menú)."""
     profesor = get_current_profesor(request)
     if profesor:
         profesor.tour_visto_en = dj_timezone.now()
@@ -315,8 +268,6 @@ def tour_visto(request):
 
 
 def logout_view(request):
-    # Borra la cookie de Moodle guardada en la base al cerrar sesión (la otra forma en la
-    # que "vence", además de las 2 horas vía cookie_vigente()).
     profesor = get_current_profesor(request)
     if profesor and profesor.moodle_cookie_cifrada:
         profesor.borrar_cookie()
@@ -331,19 +282,11 @@ def normalize_asignatura(value):
 def filter_courses_by_role(request, courses, role='all'):
     current_profesor = get_current_profesor(request)
 
-    # 'docente': Materia.profesores (M2M) ya liga de verdad al profesor logueado con sus
-    # materias (via "Importar profesores"/"Importar materias"), independiente de Moodle.
     docente_materias = {
         normalize_asignatura(m)
         for m in current_profesor.materias.values_list('moodle_nombre', flat=True)
     } if current_profesor else set()
 
-    # 'estudiante': antes era "cualquier materia sin profesor asignado en toda la BD",
-    # sin ninguna relacion con el usuario logueado. Ahora usa AccesoCurso (padron real de
-    # /user/index.php, ver "3b. Extraer último acceso" + "Importar último acceso"):
-    # materias donde el moodle_userid de este profesor aparece con rol de estudiante.
-    # Si todavia no se extrajo el "último acceso" de un curso, no va a aparecer aca hasta
-    # que se corra esa extraccion - no es un bug, es que falta ese dato.
     estudiante_ids = set()
     if current_profesor and current_profesor.moodle_id:
         estudiante_ids = set(
@@ -358,8 +301,6 @@ def filter_courses_by_role(request, courses, role='all'):
     if role == 'estudiante':
         return [course for course in courses if course.get('id') in estudiante_ids]
 
-    # 'all': únicamente los cursos donde el usuario actual participa como
-    # docente y/o como estudiante — no todas las materias de la base de datos.
     return [
         course for course in courses
         if normalize_asignatura(course.get('asignatura')) in docente_materias
@@ -368,10 +309,6 @@ def filter_courses_by_role(request, courses, role='all'):
 
 
 def tiene_cursos_como(request, rol_moodle):
-    """Para mostrar/ocultar los pills Docente/Estudiante solo cuando aplican de verdad:
-    ej. si todavía no se corrió "3. Extraer último acceso" para ningún curso propio,
-    AccesoCurso no tiene filas para este profesor y el pill 'Estudiante' no debería
-    aparecer (no es que el filtro esté roto, es que falta ese dato)."""
     current_profesor = get_current_profesor(request)
     if not current_profesor:
         return False
@@ -399,11 +336,6 @@ def parse_selected_course_ids(request):
 
 
 def run_importar_tareas_web():
-    """Importa tareas.json (ya extraido por 'Extraer tareas del curso') hacia Materia/
-    Unidad/Tarea en la base de datos. Antes esto pasaba escondido dentro del boton
-    'Normalizar' (ya eliminado, ver asignacion_tareas en run_scraping.py); ahora es su
-    propio paso explicito, para poder correrlo de nuevo sin depender de normalizacion.json
-    (que ademas nunca era la fuente real de esta importacion)."""
     import_result = import_tareas_from_json()
     return {
         'title': 'Tareas importadas a BD',
@@ -413,10 +345,6 @@ def run_importar_tareas_web():
 
 
 def run_asignacion_web(selected_ids, profesor):
-    """La asignacion en si vive en services/utils/run_scraping.py::asignacion_tareas() -
-    mismo codigo que usa el comando CLI `extraer_asignacion`. La config de parciales/pesos
-    es la del `profesor` logueado (Profesor.config_tareas, ver /configuracion/), no un
-    archivo global compartido."""
     if profesor is None:
         raise ValueError(
             'Tu cuenta no está vinculada a ningún docente, así que no tiene fechas de '
@@ -440,12 +368,6 @@ def run_asignacion_web(selected_ids, profesor):
 
 
 def construir_asignacion_detalle(ids):
-    """Arma, por parcial, la lista de tareas (tipo=assign) de los cursos seleccionados con
-    su categoria actual - llena el modal de revision manual. Lee directo de Tarea (BD), no
-    de asignacion.json: asi siempre refleja lo que ya quedo en la base (el ultimo "G.
-    Importar asignación" corrido) y queda scopeado al curso tildado, no a lo ultimo que
-    haya en el archivo compartido. None si no hay cursos seleccionados o no tienen tareas
-    importadas todavia."""
     if not ids:
         return None
     multiples_cursos = len(ids) > 1
@@ -473,12 +395,6 @@ def construir_asignacion_detalle(ids):
 
 
 def run_guardar_asignacion_manual_web(post_data, ids):
-    """Guarda las correcciones manuales de categoria y parcial directo en Tarea (BD) -
-    reemplazo del viejo editar_tareas_interactivamente() por consola. El parcial lo pone
-    por defecto la asignacion automatica (segun la fecha de cierre), pero ahora se puede
-    corregir a mano acá para el caso puntual en que la fecha no alcance o esté mal. Al
-    escribir directo en la base, ya no hace falta un paso de "Importar asignación"
-    después - el cambio queda al toque."""
     if not ids:
         raise ValueError('Debes seleccionar al menos un curso para guardar su asignación.')
 
@@ -510,10 +426,6 @@ def run_guardar_asignacion_manual_web(post_data, ids):
 
 
 def run_importar_asignacion_web():
-    """Importa asignacion.json (ya generado por 'Asignar tareas') hacia las columnas
-    Tarea.categoria/Tarea.parcial. Paso separado a proposito: permite revisar el resultado
-    de 'Asignar tareas' antes de confirmarlo en la base, igual que 'Importar tareas a BD'
-    es un paso aparte de 'Extraer tareas del curso'."""
     import_result = import_asignacion_from_json()
     return {
         'title': 'Asignación importada a BD',
@@ -523,13 +435,6 @@ def run_importar_asignacion_web():
 
 
 def run_reasignar_automatico_web(selected_ids, profesor):
-    """'Asignar automáticamente' del modal "Revisar asignación": recalcula categoría/
-    parcial por fecha de cierre con la config de parciales ACTUAL (/configuracion/), sin
-    volver a extraer de Moodle - antes, si esa config tenía una fecha mal puesta (ej. un
-    año equivocado) y se corregía después, la única forma de aplicar la corrección era
-    repetir "1." entero (otra vuelta completa por Moodle); esto solo relee Tarea (ya en la
-    base) y reescribe categoria/parcial, igual que hace "1." en sus pasos finales pero sin
-    la extracción pesada."""
     pasos = []
     resultado = run_asignacion_web(selected_ids, profesor)
     pasos.append(resultado['detail'])
@@ -539,18 +444,6 @@ def run_reasignar_automatico_web(selected_ids, profesor):
 
 
 def run_extraer_carreras_web(cookie, stop_event=None):
-    """Paso 0, previo a la seleccion de cursos: recorre todas las facultades/categorias de
-    Moodle y arma la jerarquia Facultad > Carrera > Nivel > Materia (+ profesor por materia)
-    en linkcarreras.json. Sin esto el selector de cursos del dashboard esta vacio, porque
-    `load_courses()` lee `Materia` desde Postgres, no desde JSON.
-
-    La extraccion en si vive en services/utils/run_scraping.py::extraer_carreras_completo()
-    - mismo codigo que usan los comandos CLI (extraer_carreras_completo, o los 3 pasos
-    sueltos extraer_categorias/extraer_carreras/extraer_linkcarreras).
-
-    No soporta cancelacion a mitad de camino (stop_event no se revisa dentro de
-    `cargar_todo`): son ~7 facultades, bastante mas rapido que extraer tareas/estudiantes.
-    """
     categorias, carreras_html, linkcarreras = run_scraping.extraer_carreras_completo(
         cookie=cookie, stop_event=stop_event
     )
@@ -569,8 +462,6 @@ def run_extraer_carreras_web(cookie, stop_event=None):
     }
 
 
-# Importadores de linkcarreras.json -> DB, en el orden del README (§3.1 paso 3):
-# profesores va antes que materias porque materias enlaza cada Materia a su Profesor ya creado.
 IMPORTADORES_CARRERAS = {
     'importar_facultades': ('facultades', importar_facultades),
     'importar_carreras': ('carreras', importar_carreras),
@@ -584,11 +475,6 @@ def run_importar_web(action):
     entidad, importador = IMPORTADORES_CARRERAS[action]
     resultado = importador()
     if isinstance(resultado, dict):
-        # Por ahora solo importar_materias() devuelve esto (creadas + renombradas, ver su
-        # docstring/comentarios): si una materia cambio de nombre en Moodle pero sigue
-        # siendo el mismo curso (misma url), se avisa aca en vez de que quien corrio la
-        # extraccion se entere despues por las dudas, viendo el nombre "cambiado solo" en
-        # el listado y pensando que es un bug nuestro.
         count = resultado.get('creadas', 0)
         detail = (
             f'Importación de {entidad} desde {config.JSON_LINKCARRERAS} completada: '
@@ -613,17 +499,6 @@ def run_importar_web(action):
 
 
 def run_extraer_tareas_web(selected_ids, cookie, stop_event=None, profesor=None):
-    """Primer paso real del pipeline (antes de Normalizar): entra a cada curso seleccionado
-    y trae todas las tareas de todas sus secciones, sin discriminar tipo. Llama a Moodle de
-    verdad, por eso pasa por el candado de extraction_lock en la vista `dashboard`, igual que
-    `run_estudiantes_web`.
-
-    La extraccion en si vive en services/utils/run_scraping.py::tareas() - es el mismo
-    codigo que usa el comando CLI `extraer_tareas`, para que un print() puesto ahi se vea
-    sin importar si se dispara desde el boton o desde la consola.
-
-    `profesor`: Profesor del usuario logueado (get_current_profesor), para que tareas.json
-    sepa a quien pertenecen los datos guardados - ver el docstring de run_scraping.tareas."""
     if not selected_ids:
         raise ValueError('Debes seleccionar al menos un curso para extraer sus tareas.')
 
@@ -647,16 +522,6 @@ def run_extraer_tareas_web(selected_ids, cookie, stop_event=None, profesor=None)
 
 
 def run_estudiantes_web(selected_ids, cookie, stop_event=None, profesor=None):
-    """Segundo paso que llama a Moodle de verdad: entra a cada tarea ya extraida por
-    `run_extraer_tareas_web` y trae los datos de entrega/calificacion de los estudiantes.
-    Tambien pasa por el candado de extraction_lock en la vista `dashboard`.
-
-    La extraccion en si vive en services/utils/run_scraping.py::estudiantes() - mismo
-    codigo que usa el comando CLI `extraer_estudiantes`.
-
-    `profesor`: Profesor del usuario logueado. estudiantes() exige que tenga
-    PesosCategorias guardado (candado de validacion previa, ver su docstring); si no hay
-    profesor o no tiene pesos, falla ahi con un mensaje claro antes de llamar a Moodle."""
     if not selected_ids:
         raise ValueError('Debes seleccionar al menos un curso para extraer estudiantes.')
 
@@ -681,10 +546,6 @@ def run_estudiantes_web(selected_ids, cookie, stop_event=None, profesor=None):
 
 
 def run_importar_estudiantes_web():
-    """Importa estudiantes.json (ya extraido por 'Extraer estudiantes') hacia Estudiante/
-    Entrega en la base de datos, parseando nota/nota_maxima desde calificacion_final (ver
-    import_estudiantes_to_db.parsear_calificacion_final). Paso separado a proposito, mismo
-    criterio que 'Importar tareas'/'Importar asignación'."""
     import_result = import_estudiantes_from_json()
     return {
         'title': 'Estudiantes importados a BD',
@@ -694,12 +555,6 @@ def run_importar_estudiantes_web():
 
 
 def run_participantes_web(selected_ids, cookie, stop_event=None):
-    """Tercer llamado real a Moodle: trae el padron de inscritos (estudiantes Y profesores)
-    de /user/index.php?id=<curso>, con su ultimo acceso - a diferencia de `estudiantes`, que
-    solo ve a quien entrego algo, esto trae a todos los inscritos. Pasa por el mismo candado
-    de extraction_lock que extraer_tareas/estudiantes en la vista `dashboard`.
-
-    La extraccion en si vive en services/utils/run_scraping.py::participantes()."""
     if not selected_ids:
         raise ValueError('Debes seleccionar al menos un curso para extraer sus participantes.')
 
@@ -721,9 +576,6 @@ def run_participantes_web(selected_ids, cookie, stop_event=None):
 
 
 def run_importar_participantes_web():
-    """Importa participantes.json (ya extraido por 'Extraer último acceso') hacia
-    AccesoCurso, una fila por (materia, moodle_userid) que sirve tanto para estudiantes
-    como para profesores (ver comentario en el modelo AccesoCurso)."""
     import_result = import_participantes_a_accesos()
     return {
         'title': 'Último acceso importado',
@@ -736,15 +588,6 @@ def run_importar_participantes_web():
 @requiere_rol(*ROLES_STAFF)
 @require_http_methods(['POST'])
 def descargar_excel(request):
-    """Genera un Excel POR CADA curso seleccionado (ver generar_excel: antes era uno solo
-    con todos los cursos mezclados, confuso al revisar con más de un curso tildado a la
-    vez - decisión 2026-11-27) y lo devuelve directo como descarga, sin pasar por el disco
-    del servidor. Un solo curso -> el .xlsx directo; más de uno -> todos juntos en un .zip
-    (un archivo por materia adentro, nombrado con su sigla).
-
-    Es un botón aparte del dispatcher de dashboard() (vía formaction en el template) porque
-    una respuesta de archivo no encaja con el patrón Post-Redirect-Get del resto de
-    acciones: acá, si todo sale bien, la respuesta ES el archivo, no un redirect."""
     role = request.POST.get('role', 'all')
     selected_ids = parse_selected_course_ids(request)
     try:
@@ -776,8 +619,6 @@ def descargar_excel(request):
         nombres_usados = set()
         for materia, _cantidad, buffer in resultados:
             nombre = f'notas_{_nombre_archivo_materia(materia)}.xlsx'
-            # Dos materias pueden compartir sigla (paralelos) - si ya se usó ese nombre en
-            # este zip, se desambigua con el id para no pisar un archivo con otro.
             if nombre in nombres_usados:
                 nombre = f'notas_{_nombre_archivo_materia(materia)}_{materia.id}.xlsx'
             nombres_usados.add(nombre)
@@ -793,8 +634,6 @@ def descargar_excel(request):
 
 
 def _nombre_archivo_materia(materia):
-    """Sigla saneada para usar en un nombre de archivo (o el nombre completo si la materia
-    no tiene sigla cargada)."""
     base = materia.sigla or materia.nombre
     return re.sub(r'[^A-Za-z0-9]+', '-', base).strip('-') or f'materia_{materia.id}'
 
@@ -804,12 +643,6 @@ def _nombre_archivo_materia(materia):
 @csrf_protect
 @require_http_methods(['POST'])
 def guardar_cookie_extension(request):
-    """Recibe la cookie MoodleSession directo de la extensión (fetch JSON), ya
-    confirmada por el usuario en el SweetAlert2 de la página - nunca pasa por un campo
-    de texto visible. Se cifra (ver data/cookie_crypto.py) y se guarda asociada al
-    profesor logueado, con la marca de tiempo que habilita la expiración perezosa de
-    2 horas. También se deja en la sesión del navegador tal cual antes, para no tener
-    que tocar ninguna de las funciones de extracción que ya leían de ahí."""
     try:
         data = json.loads(request.body or '{}')
     except (json.JSONDecodeError, TypeError):
@@ -838,12 +671,6 @@ def guardar_cookie_extension(request):
 @requiere_rol(*ROLES_STAFF)
 @require_http_methods(['GET'])
 def progreso_extraccion(request):
-    """Sondeado por JS cada 1-2s mientras un botón de extracción está corriendo, para
-    mostrar un spinner con texto real ("Extrayendo tareas de la materia: X") sin tocar la
-    arquitectura síncrona existente: la extracción sigue bloqueando al worker que la
-    disparó, pero este endpoint lo atiende el OTRO worker de gunicorn libre (se corre con
-    --workers 2, ver deploy/web/entrypoint.sh) - no hace falta nada async ni un job en
-    segundo plano para esto."""
     candado = extraction_lock.current_lock()
     return JsonResponse({
         'en_curso': bool(candado),
@@ -852,15 +679,8 @@ def progreso_extraccion(request):
     })
 
 
-# Botones encadenados: antes había que apretar, en orden, "0. Extraer" y después A, B, C,
-# D, E a mano (o "1. Extraer" -> F -> "2. Asignar" -> G, etc). Ahora cada botón hace toda
-# su cadena de una sola vez - si un paso intermedio falla, se corta ahí (no sigue con datos
-# a medio importar) y el mensaje dice hasta dónde llegó.
 
 def importar_carreras_az(pasos):
-    """Corre los importadores A-E en el orden del README, acumulando el detalle de cada
-    paso en `pasos` (lista, mutada in-place) para que el mensaje de error diga hasta dónde
-    llegó si alguno falla a mitad de camino."""
     for action in ('importar_facultades', 'importar_carreras', 'importar_niveles',
                    'importar_profesores', 'importar_materias'):
         try:
@@ -873,8 +693,6 @@ def importar_carreras_az(pasos):
 
 
 def run_cargar_carreras_web(cookie, stop_event):
-    """'0. Extraer carreras' + importadores A-E, en el orden del README. Solo lo dispara
-    quien tiene rol Administrador (chequeado en la vista, antes de llamar a esto)."""
     pasos = []
     resultado = run_extraer_carreras_web(cookie, stop_event)
     pasos.append(resultado['detail'])
@@ -883,19 +701,12 @@ def run_cargar_carreras_web(cookie, stop_event):
 
 
 def run_importar_carreras_completo_web():
-    """Solo los importadores A-E, sin volver a tocar Moodle - para cuando ya se extrajo
-    (linkcarreras.json ya está actualizado, ej. tras arreglar un bug de parseo) y alcanza
-    con re-importar sin pagar de nuevo el costo de una extracción completa."""
     pasos = []
     importar_carreras_az(pasos)
     return {'title': 'Carreras importadas (sin re-extraer)', 'detail': ' | '.join(pasos), 'count': None}
 
 
 def run_cargar_tareas_web(selected_ids, cookie, stop_event, profesor):
-    """'1. Extraer tareas' -> 'F. Importar tareas' -> '2. Asignar tareas' ->
-    'G. Importar asignación'. Si la extracción se detuvo a mano (botón "Detener
-    extracción") o cualquier paso de la cadena falla, no sigue con los siguientes -
-    importar/asignar sobre datos a medio traer ensuciaría la base."""
     pasos = []
     resultado = run_extraer_tareas_web(selected_ids, cookie, stop_event, profesor=profesor)
     pasos.append(resultado['detail'])
@@ -920,7 +731,6 @@ def run_cargar_tareas_web(selected_ids, cookie, stop_event, profesor):
 
 
 def run_cargar_estudiantes_web(selected_ids, cookie, stop_event, profesor):
-    """'3. Extraer estudiantes' -> 'H. Importar estudiantes'."""
     pasos = []
     resultado = run_estudiantes_web(selected_ids, cookie, stop_event, profesor=profesor)
     pasos.append(resultado['detail'])
@@ -937,7 +747,6 @@ def run_cargar_estudiantes_web(selected_ids, cookie, stop_event, profesor):
 
 
 def run_cargar_ultimo_acceso_web(selected_ids, cookie, stop_event):
-    """'3b. Extraer último acceso' -> 'I. Importar último acceso'."""
     pasos = []
     resultado = run_participantes_web(selected_ids, cookie, stop_event)
     pasos.append(resultado['detail'])
@@ -954,12 +763,6 @@ def run_cargar_ultimo_acceso_web(selected_ids, cookie, stop_event):
 
 
 def run_extraer_detalle_web(selected_ids, cookie, stop_event=None):
-    """Descripción + archivos adjuntos por el DOCENTE en cada tarea tipo 'assign' de los
-    cursos seleccionados (ArchivoTarea) - separado de "1" a propósito: es otra vuelta
-    completa por Moodle, una visita por tarea, mismo costo que "2. Extraer estudiantes".
-    Solo tiene sentido después de que "1" ya haya importado esas tareas a la base - ver
-    run_scraping.detalle_tarea(), que revienta con un mensaje claro si no encuentra
-    ninguna."""
     if not selected_ids:
         raise ValueError('Debes seleccionar al menos un curso para extraer el detalle de sus tareas.')
 
@@ -980,9 +783,6 @@ def run_extraer_detalle_web(selected_ids, cookie, stop_event=None):
 
 
 def run_importar_detalle_web():
-    """Importa detalle.json (ya extraido por 'Extraer detalle de tareas') hacia
-    Tarea.descripcion/url_entrega y ArchivoTarea (los archivos que subió el docente en la
-    descripción)."""
     importar_detalles_tareas()
     return {
         'title': 'Detalle de tareas importado',
@@ -992,11 +792,6 @@ def run_importar_detalle_web():
 
 
 def run_cargar_detalle_web(selected_ids, cookie, stop_event):
-    """'2. Extraer detalle de tareas' -> 'Importar detalle' -> 'Extraer material de apoyo'
-    -> 'Importar material de apoyo'. Antes el material de apoyo era un botón aparte ("4b."),
-    pero visita Moodle tarea por tarea igual que el detalle, para los mismos cursos
-    seleccionados - separarlo solo obligaba a correr dos extracciones completas donde una
-    alcanza, así que queda fusionado en este único paso."""
     pasos = []
     resultado = run_extraer_detalle_web(selected_ids, cookie, stop_event)
     pasos.append(resultado['detail'])
@@ -1012,9 +807,6 @@ def run_cargar_detalle_web(selected_ids, cookie, stop_event):
     try:
         resultado = run_extraer_materiales_web(selected_ids, cookie, stop_event)
     except ValueError:
-        # El curso seleccionado no tiene ninguna Tarea tipo 'url' (enlace/recurso/quiz) -
-        # no es un error, algunos cursos son solo 'assign'. El detalle de arriba ya quedó
-        # importado igual, así que no tiene sentido abortar todo el paso por esto.
         pasos.append('Sin material de apoyo (tipo url) para este curso - nada que extraer.')
         return {'title': 'Detalle de tareas extraído e importado', 'detail': ' | '.join(pasos), 'count': None}
     pasos.append(resultado['detail'])
@@ -1031,10 +823,6 @@ def run_cargar_detalle_web(selected_ids, cookie, stop_event):
 
 
 def run_extraer_materiales_web(selected_ids, cookie, stop_event=None):
-    """Material de apoyo (Tarea.tipo='url') de los cursos seleccionados: el link externo
-    que puso el docente, o su archivo propio cuando no hay link - ver
-    scraping/scrapers/materiales.py. Otra vuelta completa por Moodle, mismo costo que "2."/
-    "3.". Solo tiene sentido despues de que "1" ya haya importado esas tareas a la base."""
     if not selected_ids:
         raise ValueError('Debes seleccionar al menos un curso para extraer su material de apoyo.')
 
@@ -1055,8 +843,6 @@ def run_extraer_materiales_web(selected_ids, cookie, stop_event=None):
 
 
 def run_importar_materiales_web():
-    """Importa materiales.json (ya extraido por 'Extraer material de apoyo') hacia
-    Tarea.url_entrega (el link externo) o ArchivoTarea (su archivo propio)."""
     resultado = import_materiales_from_json()
     return {
         'title': 'Material de apoyo importado',
@@ -1066,10 +852,6 @@ def run_importar_materiales_web():
 
 
 def resolver_cookie_moodle(request):
-    """Cookie de Moodle a usar para una extraccion: la de esta sesion del navegador, o
-    (expiracion perezosa) la guardada en la base para este profesor si todavia esta
-    vigente. Revienta con un mensaje claro si no hay ninguna - antes de tocar Moodle o el
-    candado global, para no ocuparlo en vano."""
     cookie = request.session.get('MoodleSession')
     if not cookie:
         profesor_actual = get_current_profesor(request)
@@ -1085,10 +867,6 @@ def resolver_cookie_moodle(request):
     return cookie
 
 
-# "Descargar HTML" (solo Administrador, ver dashboard.html): en vez de extraer e importar,
-# baja un .zip con las paginas de Moodle crudas que esa extraccion visitaria - pensado para
-# cuando el parser falla y no se sabe como esta la pagina real en una cuenta/rol que nadie
-# probo todavia (ver scraping/scrapers/html_crudo.py).
 ACCIONES_DESCARGA_HTML = {
     'descargar_html_tareas': run_scraping.descargar_html_tareas,
     'descargar_html_detalle': run_scraping.descargar_html_detalle,
@@ -1098,12 +876,6 @@ ACCIONES_DESCARGA_HTML = {
 
 
 def responder_descarga_html(request, action, selected_ids):
-    """Maneja las acciones de ACCIONES_DESCARGA_HTML por fuera del flujo normal de
-    dashboard(): se dispara por fetch() (no es un submit nativo, ver dashboard.html) para
-    que el spinner/overlay de siempre se pueda mostrar mientras se espera - igual que las
-    acciones "cargar_*". La respuesta de exito es el .zip en si (content-type
-    application/zip, el JS lo descarga armando un link temporal); un error se devuelve
-    como JSON ({'error': ...}), que el JS distingue por el content-type de la respuesta."""
     try:
         if not es_administrador(request.user):
             raise ValueError('Solo una cuenta Administrador puede descargar el HTML crudo de una extracción.')
@@ -1111,10 +883,6 @@ def responder_descarga_html(request, action, selected_ids):
             raise ValueError('Debes seleccionar al menos un curso para descargar su HTML.')
         cookie = resolver_cookie_moodle(request)
 
-        # Esto también llama a Moodle de verdad (como "cargar_tareas"/etc) - pasa por el
-        # mismo candado global para que no corra en paralelo con una extracción real, ni con
-        # otra descarga (bug reportado 2026-11-20: esta acción nunca tomaba el candado, así
-        # que el estado de arriba seguía en "Libre" todo el tiempo mientras descargaba).
         job_id, aviso_candado_vencido = extraction_lock.try_acquire_lock(request.user.username)
         if job_id is None:
             candado = extraction_lock.current_lock()
@@ -1146,12 +914,6 @@ def responder_descarga_html(request, action, selected_ids):
 
 
 def cursos_base_por_rol(request, role):
-    """Set de cursos de partida para el selector de extracción, según el rol de
-    PerfilUsuario - antes de aplicar los filtros de Carrera/Materia/búsqueda. Administrador
-    ve todo; Decano ve su alcance asignado (+ lo que enseña como Docente, si también lo es
-    - no es excluyente); Docente (y cualquier caso sin perfil) sigue el comportamiento de
-    siempre, con los pills Todos/Estudiante/Docente (que solo tienen sentido para "qué
-    cursos son MÍOS", no para un rol de supervisión como Decano/Administrador)."""
     rol_actual = get_rol(request.user)
     todos = load_courses()
 
@@ -1159,14 +921,9 @@ def cursos_base_por_rol(request, role):
         return todos, False
 
     if rol_actual == PerfilUsuario.DECANO:
-        # Unión de ids, no de querysets: materias_visibles_decano() usa .distinct() y Django
-        # no deja combinar con `|` una consulta distinct con otra que no lo es (TypeError).
         ids_decano = set(materias_visibles_decano(request.user).values_list('id', flat=True))
         profesor_actual = get_current_profesor(request)
         if profesor_actual:
-            # Mismo bug que load_courses(): profesor.materias (M2M directo) no pasa por
-            # materias_visibles() ni por el filtro de arriba, asi que sin esto una materia
-            # inhabilitada volvia a colarse para un Decano que tambien es Docente de algo.
             ids_decano |= set(profesor_actual.materias.filter(activo=True).values_list('id', flat=True))
         return [c for c in todos if c['id'] in ids_decano], False
 
@@ -1185,14 +942,8 @@ def dashboard(request):
     courses, mostrar_pills = cursos_base_por_rol(request, role)
     mostrar_pill_docente = mostrar_pills and tiene_cursos_como(request, 'docente')
     mostrar_pill_estudiante = mostrar_pills and tiene_cursos_como(request, 'estudiante')
-    # El pill "Estudiante" solo sirve si de verdad hay cursos propios como estudiante para
-    # separar de los de docente - si no hay ninguno, todo el grupo de pills sobra (ya se ve
-    # todo bajo "Todos" sin elegir nada).
     mostrar_pills = mostrar_pills and mostrar_pill_estudiante
 
-    # Para los 2 dropdowns ("Carreras"/"Materias") se arman ANTES de aplicar sus propios
-    # filtros, para que siempre muestren todas las opciones del alcance del usuario, no
-    # solo la ya elegida.
     carreras_disponibles = sorted(
         {(c['carrera_id'], c['carrera_nombre']) for c in courses if c['carrera_id']},
         key=lambda par: par[1]
@@ -1213,10 +964,6 @@ def dashboard(request):
             or any(q in e.lower() for e in c['estudiantes'])
         ]
 
-    # Ordenado por carrera para que el template pueda agruparlas con {% regroup %} (una
-    # cuenta Administrador, o un Decano con una facultad entera asignada, puede tener
-    # cientos de materias - como una sola grilla plana, antes había que scrollear sin fin
-    # para encontrar una). {% regroup %} necesita la lista ya ordenada por esa clave.
     courses.sort(key=lambda c: (c['carrera_nombre'] or '', c['nombre']))
 
     selected_ids = parse_selected_course_ids(request)
@@ -1231,8 +978,6 @@ def dashboard(request):
         action = request.POST.get('action')
 
         if action in ACCIONES_DESCARGA_HTML:
-            # Submit nativo (no fetch/AJAX, ver dashboard.html): la respuesta de exito ES
-            # el archivo, asi que se devuelve de una sin pasar por el resto de la vista.
             return responder_descarga_html(request, action, selected_ids)
 
         try:
@@ -1243,9 +988,6 @@ def dashboard(request):
             elif action == 'importar_asignacion':
                 action_result = run_importar_asignacion_web()
             elif action == 'ver_asignacion':
-                # No corre nada: solo valida la seleccion y marca para reabrir el modal
-                # despues del redirect - el contenido en si se arma mas abajo, en cada GET,
-                # a partir de selected_ids (que el redirect conserva en la URL).
                 if not selected_ids:
                     error = 'Debes seleccionar al menos un curso para revisar su asignación.'
                 else:
@@ -1266,16 +1008,9 @@ def dashboard(request):
             elif action in ('cargar_carreras', 'cargar_tareas', 'cargar_detalle', 'cargar_estudiantes',
                              'cargar_ultimo_acceso', 'extraer_carreras', 'extraer_tareas',
                              'estudiantes', 'extraer_participantes'):
-                # Unicas acciones que llaman a Moodle de verdad: pasan por el candado global
-                # para que no arranquen dos extracciones de usuarios distintos en paralelo.
-                # "cargar_carreras" ademas es la unica que solo puede disparar un Administrador
-                # (toca Facultad/Carrera/Nivel/Profesor para TODO el sistema, no solo lo propio).
                 if action == 'cargar_carreras' and not es_administrador(request.user):
                     raise ValueError('Solo una cuenta Administrador puede extraer e importar carreras.')
                 if action == 'cargar_tareas':
-                    # "1." asigna cada tarea a un parcial al final de la cadena: sin fechas
-                    # de parciales fallaria recien despues de extraer todo el curso de
-                    # Moodle (lo mas lento). Se valida antes de tocar Moodle o el candado.
                     profesor_actual = get_current_profesor(request)
                     if profesor_actual and not run_scraping.tiene_fechas_parciales(config_tareas_de(profesor_actual)):
                         raise run_scraping.ConfiguracionIncompleta(run_scraping.MENSAJE_FALTAN_FECHAS)
@@ -1284,15 +1019,6 @@ def dashboard(request):
                     action not in ('cargar_carreras', 'extraer_carreras')
                     and len(selected_ids) != 1
                 ):
-                    # C11 (README): estas acciones llaman a Moodle de verdad, de forma
-                    # sincrona dentro del request. Sin este limite, una seleccion grande
-                    # encadenaba muchos requests secuenciales en un solo POST, con riesgo
-                    # de WORKER TIMEOUT y, si se cortaba a la mitad, mezclando cursos de
-                    # distintas corridas. La grilla de cursos sigue siendo multi-select
-                    # (la necesitan "Generar Excel"/"Revisar asignación", que no llaman a
-                    # Moodle); dashboard.html ya avisa antes de enviar si hay mas de uno
-                    # tildado para estas acciones - esta es la validacion real del lado
-                    # del servidor, por si llega un POST armado a mano con varios.
                     raise ValueError(
                         'Elegí un solo curso para esta acción (no se puede extraer de '
                         'Moodle más de uno a la vez).'
@@ -1306,8 +1032,6 @@ def dashboard(request):
                     )
                 else:
                     stop_event = extraction_lock.get_stop_event(job_id)
-                    # Se guarda al hacer click, no recien al terminar: el usuario quiere ver
-                    # cuándo arrancó su propia extracción, sea cual sea el resultado.
                     PerfilUsuario.objects.filter(user=request.user).update(ultima_extraccion=dj_timezone.now())
                     try:
                         profesor_actual = get_current_profesor(request)
@@ -1341,10 +1065,6 @@ def dashboard(request):
                     finally:
                         extraction_lock.release_lock(job_id)
             elif action == 'importar_carreras_completo':
-                # "Solo importar" del cuadro de confirmación de "0.": no toca Moodle, no
-                # necesita cookie ni el candado - mismo gate de Administrador que
-                # "cargar_carreras" porque también escribe Facultad/Carrera/Nivel/Profesor/
-                # Materia para todo el sistema.
                 if not es_administrador(request.user):
                     raise ValueError('Solo una cuenta Administrador puede importar carreras.')
                 action_result = run_importar_carreras_completo_web()
@@ -1354,13 +1074,6 @@ def dashboard(request):
                 error = 'Acción desconocida.'
         except Exception as exc:
             error_str = str(exc)
-            # Antes, un error de cookie/sesión redirigía a una pantalla aparte para
-            # "recuperar" pegando una cookie nueva y reintentar. Ya no: cualquier error
-            # durante una extracción la detiene del todo (el candado ya se libera en el
-            # finally de arriba) y se muestra acá mismo, como cualquier otro error - nada
-            # de intentar seguir a mitad de camino.
-            # Puede llegar envuelta por run_cargar_*_web ("Se detuvo después de: ...");
-            # se muestra el mensaje original, que es el que explica qué falta.
             falta_config = next(
                 (e for e in (exc, exc.__cause__) if isinstance(e, run_scraping.ConfiguracionIncompleta)),
                 None,
@@ -1374,13 +1087,6 @@ def dashboard(request):
             traceback.print_exc()
 
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            # Pedido por fetch() desde JS (los botones "cargar_*" de extracción, y también
-            # "ver_asignacion"/"guardar_asignacion_manual", ver dashboard.html): nada de
-            # Post-Redirect-Get ni de mover al usuario de donde está - se devuelve el
-            # resultado tal cual y la página lo muestra en el lugar (SweetAlert2 + el
-            # contenido del modal de asignación armado en JS), sin recargar ni perder la
-            # selección de cursos, el scroll, ni los listeners ya enganchados a la página
-            # (una recarga completa los perdía - bug encontrado 2026-10-29).
             respuesta = {
                 'action_result': action_result,
                 'error': error,
@@ -1394,12 +1100,6 @@ def dashboard(request):
                 ]
             return JsonResponse(respuesta)
 
-        # Post-Redirect-Get: sin esto, la ultima peticion del navegador queda como el POST
-        # de la accion. Si el usuario recarga (F5) y confirma "reenviar formulario", el
-        # navegador repite ese POST tal cual - re-disparando la misma accion, scraping real
-        # incluido (extraction_lock no protege esto: ya se libero para cuando se llega a
-        # refrescar). El resultado/error se guarda un instante en sesion ("flash") y se
-        # consume en el GET de abajo, para poder mostrarlo despues del redirect.
         request.session['dashboard_flash'] = {'action_result': action_result, 'error': error, 'error_link': error_link}
         redirect_params = [('role', role)] + [('courses', cid) for cid in selected_ids_str]
         if carrera_dash:
@@ -1422,7 +1122,6 @@ def dashboard(request):
     cookie_guardada = bool(request.session.get('MoodleSession')) or bool(
         profesor_actual and profesor_actual.cookie_vigente()
     )
-    # Lista "Antes de extraer": lo que hace falta para que los botones 1/3 no fallen.
     config_actual = config_tareas_de(profesor_actual) if profesor_actual else None
     total_pesos = sum(config_actual['pesos_default'].values()) if config_actual else 0
     preparacion = {
@@ -1444,7 +1143,6 @@ def dashboard(request):
         'extraccion_en_curso': candado_actual,
         'cookie_guardada': cookie_guardada,
         'preparacion': preparacion,
-        # Pasos 5-10 de la guía: llega desde el paso 4 (Configuración) con ?tour=extraccion.
         'tour': contexto_tour('extraccion' if request.GET.get('tour') == 'extraccion' else None),
         'asignacion_detalle': construir_asignacion_detalle(selected_ids),
         'abrir_modal_asignacion': request.GET.get('modal') == 'asignacion',
@@ -1458,14 +1156,8 @@ def dashboard(request):
         'carrera_dash': carrera_dash,
         'materia_dash': materia_dash,
         'busqueda': busqueda,
-        # Con algun filtro ya puesto el resultado es chico y conviene ver los grupos de
-        # carrera abiertos de entrada, en vez de obligar a desplegarlos para ver lo que ya
-        # se filtro a proposito.
         'grupos_carrera_abiertos': bool(carrera_dash or materia_dash or busqueda),
     }
-    # El filtro de cursos (#formFiltrosCursos) manda este mismo GET por fetch() para no
-    # recargar la página entera - acá se le responde solo la grilla de cursos en vez del
-    # dashboard completo (ver dashboard.html).
     if request.method == 'GET' and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         return render(request, 'web/_dashboard_cursos_panel.html', context)
     return render(request, 'web/dashboard.html', context)
@@ -1475,13 +1167,6 @@ def dashboard(request):
 @requiere_rol(*ROLES_STAFF)
 @require_http_methods(['POST'])
 def detener_extraccion(request):
-    """Boton de emergencia: marca la extraccion en curso para que se corte apenas termine
-    la seccion que este en vuelo, en vez de esperar a que acabe sola o vencer el timeout.
-
-    Solo puede detenerla quien la inicio, o un admin (request.user.is_staff) - antes
-    cualquier usuario logueado podia cortar la extraccion de cualquier otro sin ninguna
-    verificacion. El template ya deshabilita el boton para quien no cumple esto, pero el
-    chequeo real tiene que estar aca: un POST directo a esta URL se saltaria el HTML."""
     candado = extraction_lock.current_lock()
     if candado and not (request.user.is_staff or candado.usuario == request.user.username):
         return redirect(f"{reverse('dashboard')}?detenido=sin_permiso")
@@ -1492,17 +1177,12 @@ def detener_extraccion(request):
 def resumen(request):
     def parse_date_string(fecha_str):
         if not fecha_str:
-            # Tarea.apertura/cierre vacio (nunca se configuro en Moodle) - esperable para
-            # muchas tareas tipo 'url'/'resource', no es un error real: no hay nada que
-            # parsear ni que loguear.
             return None
         try:
             partes = fecha_str.split(',')
 
-            # "7 de julio de 2025"
             fecha_texto = partes[1].strip()
 
-            # "20:30"
             hora_texto = partes[2].strip()
 
             dia, _, resto = fecha_texto.partition(' de ')
@@ -1534,17 +1214,8 @@ def resumen(request):
         'ultima_sincronizacion': None,
     }
 
-    # Alcance por rol: Administrador ve todo; Decano/Docente, solo lo suyo; Visitante, todo
-    # de solo lectura - los tres salvo Docente se pueden acotar además por facultad_id/
-    # carrera_id (ver materias_visibles). Solo materias activas en todos los casos - una
-    # inhabilitada (ver materias_view) no debería inflar ningún conteo del Resumen.
     rol = get_rol(request.user)
-    # KPIs/gráficas de alcance institucional (cuántos docentes tienen cuenta, materias con
-    # retraso, comparación entre materias) no tienen sentido para un Docente mirando sus
-    # propias materias - decisión 2026-11-27. Para Decano y Administrador siguen iguales.
     mostrar_panel_gestion = rol in ROLES_GESTION
-    # Filtro de facultad/carrera: antes solo lo tenía el Visitante - Administrador y Decano
-    # lo pidieron también (Docente no, "ya es lo suyo") - decisión 2026-11-27.
     mostrar_filtro_facultad_carrera = rol in ROLES_GESTION or rol == PerfilUsuario.VISITANTE
     facultad_id = request.GET.get('facultad') or None
     carrera_id = request.GET.get('carrera') or None
@@ -1562,9 +1233,6 @@ def resumen(request):
         kpis['docentes'] = docentes_qs.count()
         kpis['docentes_con_cuenta'] = docentes_qs.filter(user__isnull=False).count()
 
-        # Estudiantes: activos vs. posible abandono (mismo criterio "estático" que Alertas
-        # - 30+ días sin acceder a NINGUNA materia, acceso real de AccesoCurso, no el proxy
-        # del modelo de inactividad).
         estudiantes_qs = Estudiante.objects.filter(
             entregas__tarea__unidad__materia__in=materias_qs
         ).distinct()
@@ -1576,13 +1244,6 @@ def resumen(request):
         kpis['estudiantes_posible_abandono'] = len(posible_abandono_ids)
         kpis['estudiantes_activos'] = len(estudiantes_ids) - len(posible_abandono_ids)
 
-        # "Actividades" = tareas con entrega (tipo='assign') - antes se filtraba por título
-        # ("Examen"/"tek"), un proxy poco confiable; tipo='assign' es el mismo criterio que
-        # ya usan sobrecarga (_estudiantes_sobrecarga) y "materias con menos tareas"
-        # (_materias_con_menos_tareas), para que los tres cuenten lo mismo (decisión
-        # 2026-11-27). Lo que no es 'assign' (material de apoyo, recursos, exámenes tipo
-        # 'url'/'resource'/'quiz') no es algo que un estudiante "entregue", así que no cuenta
-        # como actividad pendiente de cumplimiento.
         tareas_filtradas = Tarea.objects.filter(tipo='assign', unidad__materia__in=materias_qs)
 
         tarea_ids = list(
@@ -1591,9 +1252,6 @@ def resumen(request):
 
         kpis['actividades'] = len(tarea_ids)
 
-        # Actividades NO entregadas: tareas con al menos un estudiante ACTIVO (no en
-        # "posible abandono") que todavía no la entregó - si solo la deben estudiantes ya
-        # inactivos, no suma acá (eso ya lo refleja el conteo de abandono).
         pendientes = Entrega.objects.filter(
             tarea_id__in=tarea_ids
         ).filter(
@@ -1607,19 +1265,9 @@ def resumen(request):
             .count()
         )
 
-        # Materias con retraso: redefinido (ver _materias_con_retraso) - unidades con
-        # título placeholder ("UT 6: XXXX") que ya deberían tener contenido real según la
-        # fecha de hoy y los parciales configurados, no "alguna tarea vencida sin entregar"
-        # (eso ya lo cubre "Actividades no entregadas"/Alertas). Panel de gestión únicamente.
         if mostrar_panel_gestion:
             kpis['materias_con_retraso'] = _materias_con_retraso(materias_qs)
 
-        # ultima_extraccion se pisa a mano en dashboard() en el momento del click sobre
-        # cualquier extractor real de Moodle (no auto_now: Materia/Profesor.actualizado solo
-        # se tocan si esa extracción además crea o corrige una fila, así que no servían para
-        # esto - ver PerfilUsuario.ultima_extraccion). Administrador/Decano/Visitante ven la
-        # más reciente de cualquier cuenta (Visitante nunca extrae nada, así que lo suyo
-        # siempre estaría vacío); Docente ve únicamente la suya.
         if rol in ROLES_GESTION or rol == PerfilUsuario.VISITANTE:
             ultima_actualizacion = PerfilUsuario.objects.exclude(ultima_extraccion=None).aggregate(
                 last=Max('ultima_extraccion')
@@ -1629,10 +1277,6 @@ def resumen(request):
                 PerfilUsuario.objects.filter(user=request.user).first(), 'ultima_extraccion', None
             )
         if ultima_actualizacion:
-            # ultima_actualizacion esta en UTC (asi lo guarda dj_timezone.now()); sin
-            # localtime() el strftime imprime la hora UTC cruda, 4 horas adelantada de
-            # America/La_Paz (TIME_ZONE) - mismo desfase que ya se corrigio una vez para
-            # TIME_ZONE en settings.py, pero ese cambio no alcanza a un strftime manual.
             kpis['ultima_sincronizacion'] = dj_timezone.localtime(ultima_actualizacion).strftime('%d-%m-%Y %H:%M:%S')
     except Exception:
         pass
@@ -1645,9 +1289,6 @@ def resumen(request):
     }
 
     try:
-        # Donut: % de cumplimiento de tareas (antes mostraba conteos crudos de "no
-        # entregadas"/"entregadas" - ahora el porcentaje sobre el total, que es lo que
-        # realmente se quería leer de un vistazo).
         total_actividades = kpis['actividades']
         if total_actividades:
             pct_entregadas = round((total_actividades - kpis['actividades_no_entregadas']) / total_actividades * 100, 1)
@@ -1661,14 +1302,6 @@ def resumen(request):
 
         chart_materias = _materias_con_menos_tareas(materias_qs) if mostrar_panel_gestion else {'materias': []}
 
-        # "Activos" y "Posible abandono" son dos poblaciones DISTINTAS, no un mismo listado
-        # filtrado por una bandera (bug reportado 2026-11-27: el KPI marcaba 11 posibles
-        # abandonos pero el toggle de la gráfica no mostraba ninguno) - antes "Posible
-        # abandono" solo mostraba la intersección con "sobrecargados" (normalmente vacía,
-        # un estudiante inactivo rara vez también acumula tareas pendientes activamente).
-        # Ahora "Activos" sigue siendo sobrecargados-y-no-abandono, pero "Posible abandono"
-        # es TODO estudiante marcado como tal más arriba (mismo universo que ese KPI), con
-        # sus días sin ingresar - mutuamente excluyentes entre sí, igual que el KPI.
         sobrecarga_calculada, filas_sobrecarga = _estudiantes_sobrecarga(materias_qs)
         filas_activos = [
             {
@@ -1728,18 +1361,12 @@ def materias_view(request):
     es_admin = es_administrador(request.user)
 
     if es_admin and request.method == 'POST' and request.POST.get('accion') == 'toggle_activo':
-        # Eliminacion logica, SOLO Administrador: materias_visibles() ya filtra
-        # activo=True para todos (incluido Administrador en el resto del sitio), asi que
-        # esto busca directo en Materia, no por esa funcion - si no, nunca encontraria una
-        # ya inhabilitada para poder reactivarla.
         materia = Materia.objects.filter(pk=request.POST.get('materia_id')).first()
         if materia:
             materia.activo = not materia.activo
             materia.save(update_fields=['activo'])
         return redirect('materias')
 
-    # Administrador ve TODAS (incluidas las inhabilitadas, para poder reactivarlas) - el
-    # resto de los roles solo ve lo que materias_visibles() ya deja pasar (activas).
     materias = Materia.objects.all() if es_admin else materias_visibles(request.user)
     materias = materias.select_related('carrera', 'nivel').prefetch_related('profesores')
     context = {'materias': materias, 'es_admin': es_admin}
@@ -1752,9 +1379,6 @@ def docentes_view(request):
 
     docentes = Profesor.objects.all()
     if es_administrador(request.user):
-        # Administrador ve TODOS los docentes, incluso sin ninguna materia todavia
-        # (recien importado, por ejemplo) - el scope de materias_visibles() solo tiene
-        # sentido para acotar a un Decano a lo suyo.
         pass
     else:
         docentes = docentes.filter(materias__in=materias_visibles(request.user)).distinct()
@@ -1788,8 +1412,6 @@ def docentes_view(request):
             sorted(contador.items())
         )
 
-        # Datos para el modal de "Gestionar rol" (solo Administrador la usa, pero se
-        # calculan solo si hace falta para no pagar el costo en el resto de los roles).
         if es_admin:
             perfil = getattr(docente.user, 'perfil', None) if docente.user else None
             docente.rol_actual = perfil.rol if perfil else None
@@ -1820,10 +1442,6 @@ def docentes_view(request):
 @requiere_rol(PerfilUsuario.ADMINISTRADOR)
 @require_http_methods(['POST'])
 def gestionar_rol_docente(request):
-    """Cambia el rol (y, si es Decano, el alcance de facultades/carreras/materias) del
-    usuario vinculado a un Profesor. Visible solo en la tabla de Docentes para una cuenta
-    Administrador (ver docentes.html) - un Decano puede VER esta tabla pero no gestionar
-    roles desde ella."""
     profesor_id = request.POST.get('profesor_id')
     nuevo_rol = request.POST.get('rol')
 
@@ -1850,8 +1468,6 @@ def gestionar_rol_docente(request):
         perfil.carreras.set(Carrera.objects.filter(pk__in=carreras_ids))
         perfil.materias.set(Materia.objects.filter(pk__in=materias_ids))
     else:
-        # Al salir de Decano, se limpia el alcance que tuviera guardado - no tiene sentido
-        # dejarlo colgado si despues vuelve a ser Decano se vuelve a elegir de cero.
         perfil.save()
         perfil.facultades.clear()
         perfil.carreras.clear()
@@ -1864,12 +1480,6 @@ def gestionar_rol_docente(request):
 @requiere_rol(PerfilUsuario.ADMINISTRADOR)
 @require_http_methods(['POST'])
 def restablecer_password_docente(request):
-    """Botón "Restablecer contraseña" en Docentes (solo Administrador), fase sin envío de
-    correo (ver README - "observado en la defensa" 2026-11-27): invalida la contraseña
-    actual del docente al instante (set_unusable_password, no puede volver a entrar con la
-    vieja) y genera un código de 6 dígitos de un solo uso, válido 30 minutos, que se le
-    muestra al Administrador para que se lo pase al docente por el medio que sea. El
-    docente lo usa en /recuperar/ para elegir una contraseña nueva."""
     profesor_id = request.POST.get('profesor_id')
     profesor = Profesor.objects.filter(pk=profesor_id).first()
     if not profesor:
@@ -1894,10 +1504,6 @@ def restablecer_password_docente(request):
 
 
 def recuperar_password_view(request):
-    """Pantalla pública (sin login - el docente no tiene con qué entrar) donde usa el
-    código de 6 dígitos que le pasó el Administrador para elegir una contraseña nueva. Ver
-    restablecer_password_docente. El mensaje de error es el mismo para "usuario
-    inexistente" y "código incorrecto" a propósito, para no revelar qué usuarios existen."""
     if request.user.is_authenticated:
         return redirect('resumen')
 
@@ -1985,9 +1591,6 @@ def estudiantes_view(request):
             sorted(contador.items())
         )
 
-        # Moodle no tiene un "perfil general" sin curso - /user/view.php?id=X alcanza para
-        # llegar al perfil igual, aunque algunos campos del tab "Detalles del curso" no se
-        # vean sin el parametro course=.
         estudiante.perfil_url = f"{config.BASE_URL}/user/view.php?id={estudiante.moodle_userid}"
 
     context = {
@@ -2001,23 +1604,12 @@ def estudiantes_view(request):
     )
 
 
-# Tope de tamaño para la vista previa (ver previsualizar_archivo): el archivo se arma
-# entero en RAM antes de mandarlo al navegador, asi que esto evita que uno muy pesado
-# agote la memoria del contenedor (768MB compartidos, ver deploy/docker-compose.yml). Por
-# encima de esto se corta y se avisa que descargue directo - 40MB es bastante generoso para
-# un docx/pptx/pdf/imagen de una entrega real.
 PREVIEW_TAMANO_MAXIMO = 40 * 1024 * 1024
 
-# Formatos con vista previa soportada (ver previsualizar_archivo): el resto (rar, zip,
-# etc.) se queda con el link de descarga directa a Moodle de siempre, sin pasar por acá.
 PREVIEW_CONTENT_TYPES = {
     'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg',
     'gif': 'image/gif', 'webp': 'image/webp',
     'pdf': 'application/pdf',
-    # .doc (binario viejo de Word, pre-2007) no entra acá: docx-preview solo sabe leer el
-    # formato OOXML (zip) de .docx, con .doc tira error - mejor que se quede sin boton de
-    # previsualizar (como rar/zip) y vaya directo a la descarga de Moodle, en vez de abrir
-    # el modal para mostrarle un error.
     'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'ppt': 'application/vnd.ms-powerpoint',
     'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -2048,9 +1640,6 @@ def _archivos_lista(qs, tipo):
 
 
 def _cookies_para_preview(request):
-    """Cookies de Moodle de quien está mirando la preview, sin repetidas: la de su sesión y
-    la guardada (cifrada) en su Profesor. Nunca la de otro usuario - aunque sea docente de
-    esa materia, su sesión de Moodle no le corresponde a quien está mirando."""
     candidatas = [request.session.get('MoodleSession')]
 
     propio = get_current_profesor(request)
@@ -2064,12 +1653,6 @@ def _cookies_para_preview(request):
 @login_required
 @requiere_rol(*ROLES_STAFF, PerfilUsuario.VISITANTE)
 def previsualizar_archivo(request, tipo, archivo_id):
-    """Relay autenticado para la vista previa (modal) de un ArchivoEntrega/ArchivoTarea:
-    trae el archivo de Moodle con la cookie de quien esta mirando (ver
-    _cookies_para_preview) y lo devuelve tal cual al navegador. No se guarda nada en
-    disco: docx-preview/pptxjs convierten en el propio navegador a partir de estos mismos
-    bytes, e imagen/PDF el navegador ya los muestra nativo - el archivo solo pasa por
-    memoria durante este request, nunca se escribe a disco."""
     if tipo == 'entrega':
         archivo = ArchivoEntrega.objects.select_related(
             'entrega__tarea__unidad__materia'
@@ -2100,18 +1683,10 @@ def previsualizar_archivo(request, tipo, archivo_id):
                      'botón de cookie e intentá de nuevo.',
         }, status=409)
 
-    # Se prueban en orden hasta que una devuelva el archivo: la de la sesión puede estar
-    # muerta en Moodle (cerró sesión allá) aunque la guardada siga sirviendo, o la cuenta
-    # puede no tener acceso a ese curso - en ambos casos Moodle no da error, redirige a su
-    # página de login/matriculación, por eso se descarta cualquier HTML.
     contenido = None
     hubo_error_de_red = False
     for cookie in cookies:
         try:
-            # stream=True + tope manual de tamaño: sin esto, un archivo grande (ej. un pptx
-            # con video embebido) se carga entero a RAM del contenedor sin limite - en el VPS
-            # compartido (768MB para este contenedor, ver docker-compose.yml) un par de
-            # previews pesados en simultaneo podrian tirar el proceso por falta de memoria.
             respuesta_moodle = requests.get(
                 archivo.url, cookies={'MoodleSession': cookie}, timeout=20, stream=True,
             )
@@ -2139,16 +1714,12 @@ def previsualizar_archivo(request, tipo, archivo_id):
                      'curso). Recapturala e intentá de nuevo.',
         }, status=409)
 
-    # Siempre "inline": esto es solo para la vista previa en el modal. El botón "Descargar"
-    # del modal apunta directo a archivo.url (el link real de Moodle), no a este endpoint.
     salida = HttpResponse(bytes(contenido), content_type=content_type)
     salida['Content-Disposition'] = 'inline; filename="%s"' % archivo.nombre.replace('"', "'")
     return salida
 
 
 def _rango_fechas_de(request):
-    """Lee fecha_inicio/fecha_fin (?fecha_inicio=YYYY-MM-DD, de un <input type="date">) y
-    los devuelve como date, o None si no vinieron/no son validos."""
     def parsear(nombre):
         valor = request.GET.get(nombre)
         if not valor:
@@ -2172,13 +1743,6 @@ def _una_fecha_en_rango(texto, inicio, fin):
 
 
 def _fecha_texto_en_rango(*textos, inicio, fin):
-    """Cada texto es una fecha cruda de Moodle (ej. "sábado, 17 de mayo de 2025, 00:00",
-    de Tarea.apertura/cierre o Entrega.ultima_mod_entrega) - no hay filtro de rango sin
-    parsearla primero (parse_date_string, la misma que usa el export del dataset de ML).
-    Sin rango pedido, todo pasa. Con rango pedido, alcanza con que UNA de las fechas caiga
-    adentro (ej. para una tarea: apertura o cierre, lo que el usuario haya querido decir al
-    elegir ese rango) - una fila sin ninguna fecha interpretable queda afuera en vez de
-    mostrarse como si estuviera dentro (no hay forma de confirmarlo)."""
     if not inicio and not fin:
         return True
     return any(_una_fecha_en_rango(texto, inicio, fin) for texto in textos)
@@ -2187,10 +1751,6 @@ def _fecha_texto_en_rango(*textos, inicio, fin):
 @login_required
 @requiere_rol(*ROLES_STAFF, PerfilUsuario.VISITANTE)
 def estudiante_avances(request, estudiante_id):
-    """JSON para el modal "Ver avances" de estudiantes.html: todas las entregas de este
-    estudiante (opcionalmente filtradas por materia), con el archivo que el estudiante
-    adjuntó (ArchivoEntrega) y el detalle/archivos de la tarea en sí (ArchivoTarea) uno al
-    lado del otro, para comparar "qué entregó" contra "qué pedía la tarea"."""
     estudiante = Estudiante.objects.filter(pk=estudiante_id).first()
     if not estudiante:
         return JsonResponse({'error': 'No se encontró ese estudiante.'}, status=404)
@@ -2203,16 +1763,10 @@ def estudiante_avances(request, estudiante_id):
         .order_by('tarea__unidad__materia__nombre', 'tarea__titulo')
     )
 
-    # Para el dropdown del modal: todas las materias donde este estudiante tiene al menos
-    # una entrega, sin aplicar el filtro de materia_id (si no, la opcion elegida seria la
-    # unica que queda en la lista una vez filtrado).
     materias_filtro = sorted(
         (
             {
                 'id': mid,
-                # grupo/turno siempre al final: dos materias con el mismo nombre y gestión
-                # pero distinto paralelo/turno antes se veían idénticas en el dropdown, sin
-                # forma de saber cuál era cuál (reportado 2026-11-30).
                 'nombre': f'{nombre} ({gestion}) - {grupo}/{turno}' + ('' if activo else ' - inhabilitada'),
             }
             for mid, nombre, gestion, grupo, turno, activo in Materia.objects.filter(
@@ -2250,9 +1804,6 @@ def estudiante_avances(request, estudiante_id):
 @login_required
 @requiere_rol(*ROLES_GESTION)
 def docente_avances(request, profesor_id):
-    """JSON para el modal "Ver avances" de docentes.html: las tareas tipo 'assign' que este
-    docente asignó (opcionalmente filtradas por materia), con la descripción y los archivos
-    que subió en cada una (ArchivoTarea)."""
     docente = Profesor.objects.filter(pk=profesor_id).first()
     if not docente:
         return JsonResponse({'error': 'No se encontró ese docente.'}, status=404)
@@ -2272,9 +1823,6 @@ def docente_avances(request, profesor_id):
     )
 
     fecha_inicio, fecha_fin = _rango_fechas_de(request)
-    # Qué fecha de la tarea usa el filtro de rango - elegible por el usuario en vez de
-    # chequear siempre las dos: 'apertura' o 'cierre' miran solo ese campo, 'ambos' (default)
-    # pasa si cualquiera de las dos cae adentro.
     campo_fecha = request.GET.get('campo_fecha', 'ambos')
     if campo_fecha == 'apertura':
         campos_a_chequear = lambda t: (t.apertura,)
@@ -2294,10 +1842,6 @@ def docente_avances(request, profesor_id):
         'archivos_tarea': _archivos_lista(t.archivos_tarea.all(), 'tarea'),
     } for t in tareas if _fecha_texto_en_rango(*campos_a_chequear(t), inicio=fecha_inicio, fin=fecha_fin)]
 
-    # Nombre + gestión + grupo/turno en el label para distinguir materias con el mismo
-    # nombre en distintas gestiones o distinto paralelo/turno, y "(inhabilitada)" para las
-    # que ya no están activas - antes el dropdown las mostraba todas iguales, sin forma de
-    # saber cuál era cuál (2026-11-24, ampliado a grupo/turno 2026-11-30).
     materias_filtro = [
         {
             'id': m.id,
@@ -2314,10 +1858,6 @@ def docente_avances(request, profesor_id):
 
 
 def _subtipo_de_tarea(tarea):
-    """Desambigua Tarea.tipo='url' (catch-all en la BD) a partir de la URL real de Moodle,
-    para el filtro de "Ver avances" (ver materia_avances) - no se guarda en la BD, se
-    calcula al vuelo porque es solo para mostrar/filtrar, igual criterio que
-    scraping/scrapers/materiales.py usa para decidir dónde buscar el material."""
     if tarea.tipo == 'assign':
         return 'assign'
     if '/mod/url/' in tarea.url:
@@ -2334,17 +1874,6 @@ def _subtipo_de_tarea(tarea):
 
 
 def materia_avances(request, materia_id):
-    """JSON para el modal "Ver avances" de materias.html: a diferencia de docente_avances/
-    estudiante_avances (una sola lista plana), acá el docente necesita revisar entregas
-    TAREA POR TAREA (quién entregó esta actividad puntual), así que se manda la lista de
-    actividades con sus entregas ya anidadas en un único request - el detalle de cada
-    actividad lo arma el propio JavaScript con lo que ya tiene, sin volver a pedirle nada
-    al servidor (ver materias.html).
-
-    Se incluyen TODOS los tipos de tarea (no solo 'assign'): el filtro por tipo y el
-    buscador de texto libre quedan del lado del cliente, para que el docente tenga
-    libertad de ver también las 'url' (sin entregas, Moodle no las genera para actividades
-    no calificables) si las está buscando puntualmente."""
     materia = Materia.objects.filter(pk=materia_id).first()
     if not materia:
         return JsonResponse({'error': 'No se encontró esa materia.'}, status=404)
@@ -2368,16 +1897,8 @@ def materia_avances(request, materia_id):
             'unidad': t.unidad.nombre,
             'titulo': t.titulo,
             'tipo': t.tipo,
-            # Tarea.tipo es un catch-all en la BD: todo lo que no es 'assign' queda como
-            # 'url', aunque en Moodle sean 3 cosas distintas (enlace externo de verdad,
-            # archivo subido, cuestionario - ver scraping/scrapers/materiales.py). Acá se
-            # desambigua de nuevo por la URL real, solo para que el filtro del modal
-            # pueda distinguirlos sin tocar esa clasificación ya existente en la BD.
             'subtipo': _subtipo_de_tarea(t),
             'url': t.url,
-            # Material de apoyo (tipo='url'): el link externo que puso el docente y/o su
-            # archivo propio (ver scraping/scrapers/materiales.py) - vacíos para 'assign'
-            # y para quizzes, que no tienen ninguno de los dos.
             'url_entrega': t.url_entrega or None,
             'archivos_tarea': _archivos_lista(t.archivos_tarea.all(), 'tarea'),
             'apertura': t.apertura or '—',
@@ -2401,9 +1922,6 @@ def materia_avances(request, materia_id):
 
 
 def _entregas_pendientes_qs(materias_qs, estudiante=None):
-    """Entregas de tareas tipo 'assign' sin entregar (vencidas o abiertas, da igual - ver
-    README §11, C14), del universo que conoce el modelo de acumulación. Si ya se entregó,
-    no entra acá bajo ningún caso."""
     filtro = Q(estado__isnull=True) | Q(estado__exact='') | Q(estado__icontains='sin entrega')
     qs = Entrega.objects.filter(
         filtro, tarea__tipo='assign', tarea__unidad__materia__in=materias_qs,
@@ -2414,8 +1932,6 @@ def _entregas_pendientes_qs(materias_qs, estudiante=None):
 
 
 def _clasificar_por_cierre(cierre_texto, ahora):
-    """dias relativos al cierre (negativo = ya venció hace esos días, positivo = vence en
-    esos días) y el grupo al que corresponde, para el modal de detalle de sobrecarga."""
     cierre_dt = features.parse_fecha_hora(cierre_texto)
     if cierre_dt is None:
         return None, None
@@ -2432,10 +1948,6 @@ def _clasificar_por_cierre(cierre_texto, ahora):
 
 
 def _inicios_parciales_de(fechas, anio):
-    """[p1_inicio, p2_inicio, p3_inicio, p4_inicio], usando el default institucional (ver
-    asegurar_config_tareas_default) para cualquier parcial que `fechas` no tenga
-    configurado - una materia cuyo profesor nunca entró a Configuración no debería
-    quedar afuera de "materias con retraso" para siempre, decisión 2026-11-24."""
     inicios = []
     for i in range(1, 5):
         inicio = getattr(fechas, f'p{i}_inicio', None) if fechas else None
@@ -2446,12 +1958,6 @@ def _inicios_parciales_de(fechas, anio):
 
 
 def _materias_con_retraso(materias_qs):
-    """Materia con alguna Unidad que todavía tiene el título placeholder que deja Moodle
-    sin editar ("UT 6: XXXX") Y cuyo número de UT ya debería tener contenido real según la
-    fecha de hoy. Usa las fechas de parciales del profesor de esa materia (o el default
-    institucional si no las configuró) y `unidades_por_parcial` (ver
-    ConfiguracionInstitucional) para saber hasta qué UT debería llegar cada parcial, y así
-    no alertar por una unidad de un parcial que todavía ni empezó."""
     patron_placeholder = re.compile(r'^UT\s*(\d+)\s*:\s*X+\s*$', re.IGNORECASE)
     hoy = datetime.now().date()
     unidades_por_parcial = ConfiguracionInstitucional.actual().unidades_por_parcial or 1
@@ -2471,13 +1977,11 @@ def _materias_con_retraso(materias_qs):
             if hasattr(profesor, 'fechas_parciales'):
                 fechas = profesor.fechas_parciales
                 break
-        # Sin ningún profesor con FechasParciales: igual se evalúa con el default
-        # institucional del año en curso (fechas=None -> _inicios_parciales_de lo resuelve).
 
         inicios = _inicios_parciales_de(fechas, hoy.year)
         parcial_actual = sum(1 for inicio in inicios if inicio and inicio <= hoy)
         if parcial_actual == 0:
-            continue  # todavía no empezó ni el primer parcial
+            continue
 
         max_ut_esperada = parcial_actual * unidades_por_parcial
         if numero_ut <= max_ut_esperada:
@@ -2487,8 +1991,6 @@ def _materias_con_retraso(materias_qs):
 
 
 def _rangos_parciales_de(fechas, anio):
-    """[(p1_inicio, p1_fin), ..., (p4_inicio, p4_fin)], con el default institucional (ver
-    _inicios_parciales_de) para cualquier campo que `fechas` no tenga configurado."""
     rangos = []
     for i in range(1, 5):
         inicio = getattr(fechas, f'p{i}_inicio', None) if fechas else None
@@ -2499,27 +2001,6 @@ def _rangos_parciales_de(fechas, anio):
 
 
 def _materias_con_menos_tareas(materias_qs):
-    """Datos crudos para el gráfico de "materias con menos tareas asignadas" de Resumen:
-    UNA fila por materia con al menos una tarea con apertura o cierre dentro del plazo de
-    algún parcial (con el default institucional si el profesor no configuró fechas) - así
-    una tarea vieja fuera de cualquier parcial no infla ni desinfla el conteo de nadie.
-
-    Devuelve la lista CRUDA (sin promediar ni recortar a un top-N): el promedio varía
-    mucho de una carrera a otra, así que calcularlo acá mezclando todas las carreras
-    distorsionaba el resultado (decisión 2026-11-25) - el promedio, el filtro por carrera y
-    el recorte a "las N más bajas" se hacen en el frontend (resumen.html), sobre esta misma
-    lista, para que cambiar de carrera no implique otra consulta al servidor. Solo se
-    excluyen las materias en 0 (sin tareas cargadas todavía - no son "las que menos tienen",
-    son las que no se extrajeron, y mezclarlas hundía cualquier promedio cerca de cero).
-
-    Restringido a la gestión del año EN CURSO (decisión 2026-11-25): FechasParciales
-    guarda una sola fila por profesor, no una por gestión/año - sus fechas reflejan "ahora",
-    así que comparar una materia de una gestión vieja contra esas fechas subcontaría sus
-    tareas (quedarían fuera de rango aunque se hayan entregado a tiempo en su propia
-    gestión). Evaluar solo la gestión actual evita ese desfasaje sin tocar el modelo de
-    datos. Los paralelos (misma sigla, distinto grupo/turno, ej. 4 materias "SIS-EDD-203")
-    quedan separados a propósito, sin promediarlos entre sí - grupo y turno van en la
-    etiqueta para distinguirlos."""
     hoy_anio = datetime.now().year
     materias_qs = materias_qs.filter(gestion=hoy_anio)
     materias = list(materias_qs.select_related('carrera').prefetch_related('profesores__fechas_parciales'))
@@ -2534,9 +2015,6 @@ def _materias_con_menos_tareas(materias_qs):
                 break
         rangos_por_materia[m.id] = _rangos_parciales_de(fechas, hoy_anio)
 
-    # Solo 'assign' (tareas con entrega) - mismo criterio que la sobrecarga y que el KPI
-    # "Actividades" de Resumen (decisión 2026-11-27), para no comparar cargas de trabajo
-    # mezclando material de apoyo o recursos que un estudiante no entrega.
     tareas = Tarea.objects.filter(tipo='assign', unidad__materia__in=materias_qs).select_related('unidad__materia')
     for t in tareas:
         materia_id = t.unidad.materia_id
@@ -2566,14 +2044,6 @@ def _materias_con_menos_tareas(materias_qs):
 
 
 def _estudiantes_sobrecarga(materias_qs, anio=None):
-    """UNA sola fuente de verdad para "sobrecarga" (ver README §11, C14): estudiante con
-    `sobrecarga_tareas_minimas` tareas pendientes de entregar (vencidas + abiertas) o
-    más, Y en banda de riesgo alto según el modelo de acumulación. Usado tanto por
-    Resumen (KPI) como por Alertas (detalle), para que nunca muestren números distintos.
-    `anio` filtra por Materia.gestion (una materia de 2025 no debería inflar el conteo de
-    la gestión actual). Devuelve (calculada, filas): calculada=False si todavía no se
-    corrió el modelo (no mostrar nada de sobrecarga en ese caso, ni en Resumen ni en
-    Alertas)."""
     if not PrediccionRiesgo.objects.filter(tipo_modelo=PrediccionRiesgo.ACUMULACION).exists():
         return False, []
 
@@ -2583,8 +2053,6 @@ def _estudiantes_sobrecarga(materias_qs, anio=None):
     config_inst = ConfiguracionInstitucional.actual()
     ahora = datetime.now()
 
-    # Separado en dos contadores (más comprensible que un solo "pendientes" mezclado):
-    # cuántas de sus tareas sin entregar ya vencieron vs. cuántas todavía están abiertas.
     abiertas_por_estudiante = defaultdict(int)
     vencidas_por_estudiante = defaultdict(int)
     for e in _entregas_pendientes_qs(materias_qs).values_list('estudiante_id', 'tarea__cierre'):
@@ -2604,10 +2072,6 @@ def _estudiantes_sobrecarga(materias_qs, anio=None):
         ).values_list('estudiante_id', flat=True).distinct()
     )
 
-    # Dato cualitativo (como ya tiene "Inactividad según el modelo"): probabilidad
-    # PROMEDIO entre todas sus tareas abiertas evaluadas, y la banda de esa probabilidad -
-    # no necesariamente "alto" siempre, aunque para entrar a esta lista alcance con que
-    # UNA sola tarea puntual esté en banda alta.
     probabilidades_por_estudiante = defaultdict(list)
     for est_id, prob in PrediccionRiesgo.objects.filter(
         tipo_modelo=PrediccionRiesgo.ACUMULACION, tarea__unidad__materia__in=materias_qs,
@@ -2641,9 +2105,6 @@ def _estudiantes_sobrecarga(materias_qs, anio=None):
 @login_required
 @requiere_rol(*ROLES_STAFF)
 def alertas_view(request):
-    # Alertas detalladas: sobrecarga (modelo de acumulación), inactividad real (estática)
-    # e inactividad según el modelo. `anio` (Materia.gestion) filtra toda la pantalla -
-    # una materia de una gestión vieja no debería inflar las alertas de la actual.
     detalles = {}
     anio = request.GET.get('anio') or ''
     try:
@@ -2653,12 +2114,9 @@ def alertas_view(request):
 
         detalles['sobrecarga_calculada'], detalles['estudiantes_sobrecarga'] = _estudiantes_sobrecarga(materias_qs)
 
-        # Inactividad estática (acceso real a Moodle, AccesoCurso) - no depende de ningún
-        # modelo, disponible apenas se corrió "4. Extraer último acceso".
         detalles['inactivos_general'] = reportes.estudiantes_inactivos_general(materias_qs)
         detalles['inactivos_por_materia'] = reportes.estudiantes_inactivos_por_materia(materias_qs)
 
-        # Inactividad según el modelo (referencial, se muestra tal cual si ya se corrió).
         estudiantes_visibles_ids = Estudiante.objects.filter(
             entregas__tarea__unidad__materia__in=materias_qs
         ).values_list('id', flat=True).distinct()
@@ -2687,10 +2145,6 @@ def alertas_view(request):
 @requiere_rol(*ROLES_STAFF)
 @require_http_methods(['GET'])
 def sobrecarga_detalle_estudiante(request, estudiante_id):
-    """JSON para el modal "Ver tareas" de la fila de un estudiante en "Estudiantes con
-    sobrecarga": sus tareas sin entregar (vencidas + abiertas), agrupadas por cercanía de
-    fecha de cierre - pensado para poder mostrar, con datos reales, que el cálculo no
-    depende de fechas ni muy lejanas ni muy próximas."""
     estudiante = Estudiante.objects.filter(pk=estudiante_id).first()
     if not estudiante:
         return JsonResponse({'error': 'No se encontró ese estudiante.'}, status=404)
@@ -2758,7 +2212,7 @@ def predicciones_view(request):
         if not os.path.exists(ruta):
             return False, None, None
         with open(ruta, encoding='utf-8') as archivo:
-            filas = max(sum(1 for _ in archivo) - 1, 0)  # -1 por el encabezado
+            filas = max(sum(1 for _ in archivo) - 1, 0)
         generado_en = dj_timezone.make_aware(
             datetime.fromtimestamp(os.path.getmtime(ruta))
         )
@@ -2817,12 +2271,6 @@ def predicciones_descargar_csv(request, dataset):
 @requiere_rol(*ROLES_GESTION)
 @require_http_methods(['POST'])
 def recalcular_predicciones(request):
-    """Botón 'Recalcular predicciones' (/predicciones/): corre los 2 modelos ya
-    entrenados (services/ml/predictor.py) sobre el estado actual de la base y pisa por
-    completo las PrediccionRiesgo de cada tipo - nunca se recalculan en cada vista.
-    Disponible para Administrador y Decano, no para Docente (mismo criterio que el resto
-    de las pantallas de gestión). No usa el candado de extracción: no toca Moodle, solo
-    lee la base y escribe en ella."""
     try:
         from services.ml import predictor
         config_inst = ConfiguracionInstitucional.actual()
@@ -2867,11 +2315,6 @@ def recalcular_predicciones(request):
 @requiere_rol(*ROLES_GESTION)
 @require_http_methods(['POST'])
 def guardar_configuracion_predicciones(request):
-    """Config de bandas de riesgo (bajo/medio/alto) y del mínimo de tareas pendientes
-    para "sobrecarga" (ver ConfiguracionInstitucional) - no reentrena ni recalcula nada,
-    solo cambia cómo se traduce la probabilidad ya guardada en PrediccionRiesgo. Hay que
-    apretar "Recalcular predicciones" aparte para que el cambio de banda se note en las
-    predicciones ya guardadas."""
     config_inst = ConfiguracionInstitucional.actual()
     try:
         medio = Decimal(request.POST.get('banda_riesgo_medio_desde', config_inst.banda_riesgo_medio_desde))
@@ -2905,16 +2348,9 @@ def _materias_qs_reportes(request):
 def reportes_view(request):
     materias_qs = _materias_qs_reportes(request)
 
-    # Un Docente ve reportes de SUS estudiantes, no de otros docentes (seria mirar el
-    # trabajo de un colega) - Decano/Administrador/Visitante siguen viendo las 3 secciones
-    # completas. "Tareas asignadas"/"Material de apoyo" son reportes sobre OTROS docentes
-    # por definicion, asi que se ocultan enteras en vez de filtrarlas.
     rol = get_rol(request.user)
     es_docente = rol == PerfilUsuario.DOCENTE
     ver_secciones_docente = not es_docente
-    # Visitante es de solo lectura: ve "Tareas asignadas" (igual que Decano/Admin), pero no
-    # "Material de apoyo" (archivos/enlaces de docentes, pensado para gestión interna, no
-    # para mostrar a alguien externo) - decisión 2026-11-28.
     mostrar_material = ver_secciones_docente and rol != PerfilUsuario.VISITANTE
     mostrar_descargas = rol != PerfilUsuario.VISITANTE
 
@@ -2923,13 +2359,6 @@ def reportes_view(request):
     docente_tareas = request.GET.get('docente_tareas', '') if ver_secciones_docente else ''
     docente_material = request.GET.get('docente_material', '') if mostrar_material else ''
 
-    # Pestañas en vez de las 3 secciones renderizadas siempre juntas (encontrado 2026-11-24:
-    # /reportes/ pesaba 1.23MB y tardaba varios segundos, con las ~2300 filas de las 3
-    # secciones ya en el HTML apenas se entraba a la página). Ahora solo se calculan/
-    # renderizan los datos de la pestaña activa - "Tareas"/"Material" ni se consultan hasta
-    # que el usuario hace click en esa pestaña (recarga la página con ?tab=). Sin ajax: la
-    # descarga en Excel/PDF (reportes_descargar) es una vista aparte que ya recalculaba sus
-    # propios datos on-demand, así que no la toca este cambio.
     tab = request.GET.get('tab', 'acceso')
     tabs_permitidas = ('acceso', 'tareas', 'material') if mostrar_material else ('acceso', 'tareas')
     if not ver_secciones_docente or tab not in tabs_permitidas:
@@ -2965,9 +2394,6 @@ def reportes_descargar(request, tipo, formato):
     if formato not in ('excel', 'pdf'):
         return JsonResponse({'error': 'Formato desconocido.'}, status=404)
 
-    # Mismo criterio que reportes_view: un Docente no baja reportes sobre otros docentes, y
-    # Visitante (solo lectura) no descarga nada - esto se revalida aca por si alguien arma
-    # la URL de descarga a mano, sin pasar por el template (que ya oculta esos botones).
     rol = get_rol(request.user)
     es_docente = rol == PerfilUsuario.DOCENTE
     if es_docente and tipo in ('tareas', 'material'):
@@ -2976,9 +2402,6 @@ def reportes_descargar(request, tipo, formato):
         return JsonResponse({'error': 'El acceso de Visitante es de solo lectura, no permite descargar reportes.'}, status=403)
 
     materias_qs = _materias_qs_reportes(request)
-    # `q`: lo que haya escrito en el cuadro de búsqueda de DataTables en ese momento (ver
-    # reportes.html) - la descarga baja lo filtrado/buscado en pantalla, no el reporte
-    # entero sin filtrar (decisión 2026-11-28). Vacío si no buscó nada.
     q = request.GET.get('q', '')
     if tipo == 'acceso':
         rol_acceso = 'estudiante' if es_docente else request.GET.get('rol_acceso', 'todos')
@@ -3012,11 +2435,6 @@ CATEGORIA_LABELS = {
 
 
 def config_tareas_de(profesor):
-    """Config de parciales/pesos del `profesor` dado, leida de las tablas normalizadas
-    FechasParciales y PesosCategorias (data/models.py) - una fila por profesor en cada
-    una, columnas fijas en vez de un blob JSON. Devuelve el mismo shape de dict que
-    `run_scraping.asignacion_tareas()` ya esperaba ({'rangos_parciales': [...],
-    'pesos_default': {...}}), asi esa funcion no tuvo que cambiar."""
     fechas, pesos_row = asegurar_config_tareas_default(profesor)
     rangos = [
         {
@@ -3035,40 +2453,24 @@ def config_tareas_de(profesor):
 @login_required
 @requiere_rol(*ROLES_STAFF)
 def configuracion_view(request):
-    """Reemplaza al config_tareas.json que antes solo se editaba a mano y era compartido
-    por todos (ver Versioines Demo/moodle_app_async/core/config_tareas.json) - ahora cada
-    profesor tiene su propia config en Profesor.config_tareas. Los rangos de fecha de cada
-    parcial y los pesos por categoria de tarea (Mi-Tek/E-Tek/Training/Design Lab/Examen)
-    son lo que "3. Asignar tareas" (run_asignacion_web -> run_scraping.asignacion_tareas())
-    usa para construir asignacion.json."""
     error = None
     saved = False
-    # La guía arranca sola mientras esté pendiente, o a pedido desde "Guía de uso" (?tour=1).
     tour = contexto_tour(
         'configuracion' if request.GET.get('tour') == '1' or tour_pendiente(request) else None
     )
 
     es_admin = es_administrador(request.user)
     if es_admin and request.method == 'POST' and request.POST.get('accion') == 'toggle_visitante':
-        # Seccion aparte (ver configuracion.html), solo para Administrador: prende/apaga el
-        # boton "Visitante" del login (ConfiguracionInstitucional, fila unica). No toca
-        # nada de FechasParciales/PesosCategorias del profesor actual, asi que se maneja
-        # con su propio redirect en vez de mezclarse con el resto del POST de abajo.
         config_inst = ConfiguracionInstitucional.actual()
         config_inst.visitante_habilitado = not config_inst.visitante_habilitado
         config_inst.save(update_fields=['visitante_habilitado'])
         return redirect('configuracion')
     if es_admin and request.method == 'POST' and request.POST.get('accion') == 'toggle_mensajes_detallados':
-        # Popups de resultado (SweetAlert) de extracción/importación: mensaje completo vs.
-        # resumen corto por defecto - ver mostrarResultado en base.html. Mismo patrón que
-        # toggle_visitante.
         config_inst = ConfiguracionInstitucional.actual()
         config_inst.mensajes_resultado_detallados = not config_inst.mensajes_resultado_detallados
         config_inst.save(update_fields=['mensajes_resultado_detallados'])
         return redirect('configuracion')
     if es_admin and request.method == 'POST' and request.POST.get('accion') == 'guardar_unidades_por_parcial':
-        # "Materias con retraso" (Resumen): cuantas Unidades (UT) cubre cada parcial - ver
-        # _materias_con_retraso en web/views.py. Institucional, igual que visitante_habilitado.
         config_inst = ConfiguracionInstitucional.actual()
         try:
             valor = int(request.POST.get('unidades_por_parcial', '').strip())
@@ -3105,10 +2507,6 @@ def configuracion_view(request):
     config_actual = config_tareas_de(profesor)
 
     if request.method == 'POST' and request.POST.get('accion') == 'restablecer':
-        # "Restablecer y guardar": pisa lo que haya con el default institucional del año en
-        # curso (ver asegurar_config_tareas_default) - a diferencia del guardado normal de
-        # abajo, acá no se leen los inputs del form, se ignora lo que el docente haya
-        # tocado sin enviar.
         asegurar_config_tareas_default(profesor, forzar=True)
         config_actual = config_tareas_de(profesor)
         saved = True
@@ -3166,12 +2564,6 @@ def configuracion_view(request):
 @login_required
 @requiere_rol(PerfilUsuario.ADMINISTRADOR)
 def exportar_base_datos(request):
-    """Descarga un volcado JSON de las tablas academicas ("data", ver data/models.py) para
-    diagnosticar casos como materias que parecen duplicadas entre el local y el servidor -
-    es el formato que mas facil se puede leer y cruzar para revisar algo asi. A proposito
-    SOLO el app "data": deja afuera auth/sessions/admin, asi nunca viaja un hash de
-    contraseña ni nada de sesiones - PerfilUsuario sigue señalando a su User por id, sin
-    exponer la cuenta en si."""
     buffer = StringIO()
     call_command('dumpdata', 'data', indent=2, stdout=buffer)
     nombre = f"centralizador_datos_{dj_timezone.now():%Y%m%d_%H%M}.json"
@@ -3182,10 +2574,6 @@ def exportar_base_datos(request):
 
 
 def extension_privacidad_view(request):
-    """Politica de privacidad de la extension de Chrome "Captura cookie Moodle" (ver
-    chrome_extension/) - pagina publica a proposito (sin @login_required): la Chrome Web
-    Store la exige como requisito de publicacion y el revisor de Google no esta logueado
-    en Centralizador."""
     return render(request, 'web/extension_privacidad.html')
 
 
@@ -3195,7 +2583,6 @@ def parse_date_string(fecha_str):
     try:
         partes = fecha_str.split(',')
 
-        # "7 de julio de 2025"
         fecha_texto = partes[1].strip()
 
         dia, _, resto = fecha_texto.partition(' de ')

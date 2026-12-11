@@ -19,9 +19,6 @@ def _quien_tiene_el_candado():
 
 
 class CandadoExtraccionTests(TestCase):
-    """Una sola extracción a la vez contra Moodle (services/utils/extraction_lock.py): la
-    fila TrabajoExtraccion pk=1 hace de mutex. Los print() muestran cada paso en la consola
-    (para la demostración de la prueba)."""
 
     def test_segundo_usuario_no_toma_el_candado(self):
         print('\n[test_segundo_usuario_no_toma_el_candado] Dos usuarios intentan extraer al mismo tiempo')
@@ -51,7 +48,6 @@ class CandadoExtraccionTests(TestCase):
     def test_candado_vencido_se_libera_solo(self):
         print('\n[test_candado_vencido_se_libera_solo] Un candado queda colgado (worker caído) y vence')
         extraction_lock.try_acquire_lock('usuario.a')
-        # Simula un worker que murió hace más de LOCK_TIMEOUT_SECONDS sin liberar el candado.
         TrabajoExtraccion.objects.filter(pk=1).update(
             iniciado=timezone.now() - timedelta(seconds=extraction_lock.LOCK_TIMEOUT_SECONDS + 10)
         )
@@ -66,8 +62,6 @@ class CandadoExtraccionTests(TestCase):
 
 
 class ImportarEntregasSinEmailTests(TestCase):
-    """Una cuenta sin permiso para ver el correo (ej. Decano) extrae filas sin email: antes
-    se descartaban todas y la tarea quedaba sin entregas."""
 
     def setUp(self):
         carrera = Carrera.objects.create(facultad=Facultad.objects.create(nombre='Ingeniería'), nombre='Sistemas')
@@ -100,9 +94,6 @@ class ImportarEntregasSinEmailTests(TestCase):
 
 
 def _entrega_falsa(cierre_dt, apertura_dt, entrega_dt, categoria=''):
-    """Objeto liviano (sin tocar la base) con los mismos atributos que
-    features.cargar_entregas_cerradas() deja en cada Entrega real, para probar las
-    cuentas de services/ml/features.py sin armar Tarea/Entrega de verdad."""
     atraso_horas = (entrega_dt - cierre_dt).total_seconds() / 3600 if entrega_dt else None
     return SimpleNamespace(
         cierre_dt=cierre_dt, apertura_dt=apertura_dt, entrega_dt=entrega_dt, atraso_horas=atraso_horas,
@@ -111,27 +102,21 @@ def _entrega_falsa(cierre_dt, apertura_dt, entrega_dt, categoria=''):
 
 
 class FeaturesAcumulacionTests(SimpleTestCase):
-    """Las mismas cuentas que arma exportar_dataset_ml.py fila por fila (ver
-    services/ml/features.py), verificadas a mano - es lo que el predictor en vivo
-    (services/ml/predictor.py) va a reusar tal cual para no calcular "lo mismo" dos veces
-    de formas distintas."""
 
     def setUp(self):
-        # 3 tareas ya cerradas de un mismo estudiante, en orden cronologico: a tiempo,
-        # sin entregar, y tarde.
         self.entregas = [
             _entrega_falsa(
                 datetime(2025, 1, 1, 10, 0), datetime(2024, 12, 25, 10, 0),
                 datetime(2024, 12, 31, 9, 0), categoria='etek',
-            ),  # a tiempo
+            ),
             _entrega_falsa(
                 datetime(2025, 1, 8, 10, 0), datetime(2025, 1, 1, 10, 0),
                 None, categoria='mitek',
-            ),  # sin entregar
+            ),
             _entrega_falsa(
                 datetime(2025, 1, 15, 10, 0), datetime(2025, 1, 8, 10, 0),
                 datetime(2025, 1, 15, 12, 0), categoria='training',
-            ),  # tarde (2hs despues del cierre)
+            ),
         ]
 
     def test_historial_acumulado_cuenta_atrasos_y_sin_entrega_por_separado(self):
@@ -142,8 +127,8 @@ class FeaturesAcumulacionTests(SimpleTestCase):
         fila = features.fila_acumulacion(self.entregas[0], n_previas=0, n_atrasos_previos=0, n_sin_entrega_previos=0)
         self.assertEqual(fila['dia_semana_cierre'], datetime(2025, 1, 1, 10, 0).weekday())
         self.assertEqual(fila['hora_cierre'], 10)
-        self.assertEqual(fila['anticipacion_horas'], 168.0)  # 7 dias de apertura a cierre
-        self.assertIsNone(fila['pct_atrasos_previos'])  # primera tarea: sin historial previo
+        self.assertEqual(fila['anticipacion_horas'], 168.0)
+        self.assertIsNone(fila['pct_atrasos_previos'])
         self.assertEqual(fila['categoria_etek'], 1)
         self.assertEqual(fila['categoria_mitek'], 0)
 
@@ -154,18 +139,15 @@ class FeaturesAcumulacionTests(SimpleTestCase):
         self.assertEqual(fila['pct_sin_entrega_previos'], 0.5)
 
     def test_entrego_tarde_distingue_a_tiempo_sin_entregar_y_tarde(self):
-        self.assertFalse(features.entrego_tarde(self.entregas[0]))  # a tiempo
-        self.assertTrue(features.entrego_tarde(self.entregas[1]))  # sin entregar
-        self.assertTrue(features.entrego_tarde(self.entregas[2]))  # tarde
+        self.assertFalse(features.entrego_tarde(self.entregas[0]))
+        self.assertTrue(features.entrego_tarde(self.entregas[1]))
+        self.assertTrue(features.entrego_tarde(self.entregas[2]))
 
 
 class FeaturesInactividadTests(SimpleTestCase):
-    """Mismas cuentas que exportar_dataset_ml.py arma para el modelo de inactividad,
-    verificadas a mano."""
 
     def setUp(self):
         base = datetime(2025, 1, 1, 10, 0)
-        # 3 eventos de entrega real, con 5 y 15 dias de brecha entre ellos.
         self.eventos = [
             _entrega_falsa(base, base - timedelta(days=7), base),
             _entrega_falsa(base + timedelta(days=5), base + timedelta(days=4), base + timedelta(days=5)),
@@ -176,10 +158,8 @@ class FeaturesInactividadTests(SimpleTestCase):
         actual = self.eventos[2]
         previos = self.eventos[:2]
         fila = features.fila_inactividad_posicional(actual, previos, self.eventos)
-        # brecha entre el evento 0 y el 1 (los unicos dos previos) = 5 dias.
         self.assertEqual(fila['brecha_anterior_dias'], 5.0)
         self.assertEqual(fila['brecha_promedio_previa_dias'], 5.0)
-        # ambos previos (20 y 15 dias antes del actual) caen dentro de la ventana de 30d.
         self.assertEqual(fila['entregas_ultimos_30d'], 2)
         self.assertEqual(fila['tareas_publicadas_por_profesor_30d'], 3)
 
@@ -200,11 +180,6 @@ class FeaturesInactividadTests(SimpleTestCase):
 
 
 class EstudiantesInactivosEstaticoTests(TestCase):
-    """estudiantes_inactivos_por_materia/estudiantes_inactivos_general
-    (services/utils/reportes.py): indicador de inactividad real (AccesoCurso), no el
-    proxy del modelo entrenado. "Por materia" mira cada (estudiante, materia) por
-    separado; "general" usa el acceso más reciente del estudiante entre TODAS sus
-    materias, para no marcarlo inactivo si entra seguido a una en particular."""
 
     def setUp(self):
         carrera = Carrera.objects.create(facultad=Facultad.objects.create(nombre='Ingeniería'), nombre='Sistemas')
@@ -223,21 +198,20 @@ class EstudiantesInactivosEstaticoTests(TestCase):
 
         def _acceso(materia, moodle_userid, texto_hace):
             acceso = AccesoCurso.objects.create(materia=materia, moodle_userid=moodle_userid, ultimo_acceso=texto_hace)
-            # actualizado es auto_now: se fuerza a mano para simular "esto se extrajo justo ahora".
             AccesoCurso.objects.filter(pk=acceso.pk).update(actualizado=ahora)
 
-        _acceso(self.materia_a, 501, '40 dias 0 horas')  # X: inactivo en A
-        _acceso(self.materia_b, 501, '2 dias 0 horas')   # X: activo en B (hace poco)
-        _acceso(self.materia_a, 502, '60 dias 0 horas')  # Y: inactivo en A (su única materia)
+        _acceso(self.materia_a, 501, '40 dias 0 horas')
+        _acceso(self.materia_b, 501, '2 dias 0 horas')
+        _acceso(self.materia_a, 502, '60 dias 0 horas')
 
     def test_por_materia_detecta_inactividad_puntual(self):
         filas = reportes.estudiantes_inactivos_por_materia(Materia.objects.all())
         materias_x = {f['materia'] for f in filas if f['estudiante_id'] == self.est_x.id}
-        self.assertEqual(materias_x, {'Materia A'})  # no "Materia B": ahí entró hace 2 días
+        self.assertEqual(materias_x, {'Materia A'})
         materias_y = {f['materia'] for f in filas if f['estudiante_id'] == self.est_y.id}
         self.assertEqual(materias_y, {'Materia A'})
 
     def test_general_usa_el_acceso_mas_reciente_entre_todas_las_materias(self):
         ids_inactivos = {f['estudiante_id'] for f in reportes.estudiantes_inactivos_general(Materia.objects.all())}
-        self.assertNotIn(self.est_x.id, ids_inactivos)  # activo en general: entró a B hace 2 días
-        self.assertIn(self.est_y.id, ids_inactivos)  # inactivo en general: su única materia, hace 60 días
+        self.assertNotIn(self.est_x.id, ids_inactivos)
+        self.assertIn(self.est_y.id, ids_inactivos)

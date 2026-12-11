@@ -1,7 +1,3 @@
-/* Overlay de "cargando" compartido (base.html, window.descargarConSpinner) para cualquier
-   descarga/generación que tarde (reportes en Excel/PDF, notas, etc.) - antes cada página que
-   necesitaba esto definía su propio overlay+keyframe por separado (dashboard.html,
-   predicciones.html); este es el único reusable desde cualquier template. */
 @keyframes centralizador-spin-global { to { transform: rotate(360deg); } }
 .descarga-overlay {
     display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); z-index: 2000;
@@ -13,9 +9,6 @@
 }
 .descarga-overlay-texto { color: #fff; font-size: 1.05rem; max-width: 480px; text-align: center; padding: 0 16px; }
 
-/* Modo claro es el default (sin data-theme): ver base.html, que solo pone
-   data-theme="dark" si el usuario lo eligio explicitamente (toggle en
-   configuracion.html), guardado en localStorage. */
 :root {
     --bg-page: #f7f5f1;
     --bg-sidebar: #ffffff;
@@ -39,9 +32,6 @@
     --error-border: rgba(198, 40, 40, 0.3);
     --error-text: #c62828;
     --success-text: #2e7d32;
-    /* Mismo violeta que ya usan los botones/acentos de la app (--accent-purple-rgb), en vez
-       del azul por defecto del navegador - un link se distingue por color + negrita, no por
-       subrayado permanente (decisión 2026-11-27). */
     --link-color: #6d28d9;
     --link-color-visited: #6d28d9;
 }
@@ -69,9 +59,6 @@
     --error-border: rgba(210, 60, 60, 0.25);
     --error-text: #ff8080;
     --success-text: #6fd34f;
-    /* Azul/violeta por defecto del navegador no contrasta bien sobre el fondo
-       casi negro de este tema - naranja se ve bien y no choca con el dorado
-       de acento (--accent-gold), que se usa para otra cosa (iconos, botones). */
     --link-color: #b794f6;
     --link-color-visited: #b794f6;
 }
@@ -505,9 +492,6 @@ h1 {
     }
 }
 
-/* Login / registro: panel partido, con el patron de hexagonos del lado izquierdo en
-   SVG (no imagen) para que tome el color del tema via currentColor, igual que cualquier
-   otro acento de la paleta. */
 .auth-shell {
     display: flex;
     width: 100%;
@@ -575,8 +559,6 @@ h1 {
 .auth-hint { display: block; margin-top: 4px; color: var(--text-muted); font-size: 0.78rem; }
 .auth-switch { margin-top: 18px; text-align: center; color: var(--text-secondary); }
 
-/* Botón de "ver contraseña" (ojo) superpuesto dentro del input, no al lado - así no hace
-   falta tocar el layout de ancho:100% que ya tienen los campos de auth. */
 .auth-password-wrap { position: relative; }
 .auth-password-wrap input { padding-right: 42px; }
 .auth-password-toggle {
@@ -586,8 +568,6 @@ h1 {
 }
 .auth-password-toggle:hover { color: var(--text-primary); }
 
-/* Lista de docentes del registro: reemplaza al <datalist> nativo, que iOS/Android
-   mayormente ignoran (no muestran sugerencias al tocar el campo en celular). */
 .auth-autocomplete { position: relative; }
 .auth-autocomplete-list {
     position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20;
@@ -607,19 +587,12 @@ h1 {
     .auth-panel { padding: 28px 20px; }
 }
 
-/* Modal generico (overlay + caja), compartido por el modal de "Revisar asignación" del
-   dashboard y los de "Ver avances" de estudiantes/docentes - antes vivia solo inline en
-   dashboard.html, duplicado a mano en cada pantalla que necesitara un modal. */
 .modal-overlay {
     position: fixed; inset: 0; background: rgba(0,0,0,0.6);
     align-items: center; justify-content: center; z-index: 1000; padding: 20px;
 }
 .modal-box {
     background: var(--bg-sidebar); border: 1px solid rgba(var(--accent-purple-rgb),0.35); border-radius: 12px;
-    /* Mismo motivo que .preview-modal (ver mas abajo): clamp() en vez de un max-width fijo
-       en px, para que escale con el ancho real de la ventana en vez de quedar chico en
-       pantallas grandes. "100%" (no "92vw") para que respete el padding:20px propio de
-       .modal-overlay en vez de medirse contra el viewport entero. */
     max-width: clamp(320px, 100%, 1300px); width: 100%; max-height: 90vh; display: flex; flex-direction: column;
     padding: 20px; color: var(--text-primary);
 }
@@ -627,10 +600,6 @@ h1 {
 .modal-close {
     background: none; border: none; color: var(--text-primary); font-size: 18px; cursor: pointer;
 }
-/* El <form> (o cualquier contenedor directo) queda entre modal-box (flex) y modal-scroll
-   (flex:1): sin que el propio contenedor tambien sea flex en columna, con min-height:0, el
-   flex:1 de modal-scroll no tiene efecto y el contenido largo empuja todo el modal hacia
-   afuera en vez de scrollear adentro. */
 .modal-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .modal-scroll { overflow-y: auto; flex: 1; min-height: 0; margin: 12px 0; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; flex-shrink: 0; }
@@ -638,21 +607,16 @@ h1 {
 .asignacion-tabla th, .asignacion-tabla td {
     border: 1px solid rgba(var(--accent-purple-rgb),0.15); padding: 6px 8px;
 }
-/* Encabezado fijo arriba al scrollear el cuerpo de la tabla dentro de un modal (.modal-scroll)
-   - necesita un fondo opaco propio (no hereda el de .modal-box) para que las filas que pasan
-   por debajo no se transparenten sobre el texto del encabezado. */
 .asignacion-tabla th {
     color: var(--accent-gold); font-weight: 600;
     position: sticky; top: 0; background: var(--bg-sidebar); z-index: 1;
 }
 
-/* Botones que necesitan cookie de Moodle: se ven apagados hasta capturarla. */
 .btn:disabled,
 .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
 .btn:disabled:hover,
 .btn[disabled]:hover { transform: none; box-shadow: none; }
 
-/* Lista "Antes de extraer" del panel de extraccion. */
 .preparacion-lista { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .preparacion-lista li { display: flex; align-items: flex-start; gap: 10px; }
 .preparacion-lista li > i { font-size: 1.1rem; line-height: 1.3; }
@@ -662,7 +626,6 @@ h1 {
 .preparacion-aviso-cookie { margin-top: 10px; color: var(--accent-gold); }
 .preparacion-aviso-cookie a { color: inherit; }
 
-/* Guia de uso (Driver.js, ver web/static/web/tour.js): globo con los colores del tema. */
 .driver-popover.centralizador-guia {
     background: var(--bg-sidebar);
     color: var(--text-primary);
@@ -694,7 +657,6 @@ h1 {
 }
 .centralizador-guia .driver-popover-footer button:hover,
 .centralizador-guia .driver-popover-footer button:focus { filter: brightness(1.12); }
-/* Solo el lado visible de la flecha (los otros los deja transparentes driver.css). */
 .centralizador-guia .driver-popover-arrow-side-left { border-left-color: var(--bg-sidebar); }
 .centralizador-guia .driver-popover-arrow-side-right { border-right-color: var(--bg-sidebar); }
 .centralizador-guia .driver-popover-arrow-side-top { border-top-color: var(--bg-sidebar); }
@@ -702,7 +664,6 @@ h1 {
 .centralizador-guia .guia-lista { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .centralizador-guia .guia-ok { color: var(--success-text); margin: 0 0 6px; font-weight: 600; }
 
-/* Modal de vista previa de archivos (ver base.html: window.AvancesPreview.abrir). */
 .preview-modal-overlay {
     position: fixed;
     inset: 0;
@@ -713,9 +674,6 @@ h1 {
     z-index: 1000;
     padding: 24px;
 }
-/* Mas especifica que ".preview-modal-overlay" a secas, para que gane siempre sobre el
-   "display: flex" de arriba - sin esto, el atributo HTML "hidden" no alcanza a ocultarlo
-   (quedaba visible y pegado al entrar a cualquier pagina, con el spinner sin disparar). */
 .preview-modal-overlay[hidden] {
     display: none;
 }
@@ -723,15 +681,6 @@ h1 {
     background: var(--bg-main);
     color: var(--text-primary);
     border-radius: 12px;
-    /* clamp(), no min() con un tope fijo en px: antes el modal quedaba pegado a 900x760
-       sin importar el tamaño real de la ventana (en una laptop chica se notaba bien
-       porque 80vh daba justo cerca de 760px, pero en un monitor grande se quedaba
-       chico y en uno chico de alto se pasaba). clamp(minimo, preferido, maximo) escala
-       con la ventana real entre esos dos limites. El termino del medio es "100%" (del
-       content-box de .preview-modal-overlay, que ya tiene padding:24px) y no "92vw": vw
-       mide contra el viewport entero sin restar ese padding, asi que en una pantalla
-       angosta el modal se pasaba un poco por encima del margen que el overlay ya
-       reservaba. 100% respeta ese padding solo. */
     width: clamp(320px, 100%, 1400px);
     height: clamp(420px, 100%, 1100px);
     display: flex;
@@ -775,21 +724,11 @@ h1 {
     flex: 1;
     overflow: auto;
     background: var(--bg-page);
-    /* display:block a proposito, NO flex: cualquier centrado con flexbox
-       (justify-content/align-items:center) atrapa el contenido que crece al hacer zoom -
-       el navegador no reserva espacio de scroll para lo que se sale por la izquierda o
-       arriba, aunque aparezca la barra. Ademas docx-preview arma su propio flex interno
-       para centrar cada pagina, asi que ni alcanzaba con arreglar solo este nivel. Con
-       block simple + "margin: 0 auto" en el contenido (mas abajo), centra cuando entra y
-       scrollea sin recortes cuando no. */
     display: block;
     position: relative;
 }
 .preview-modal-spinner,
 .preview-modal-error {
-    /* position:absolute centrado, independiente del "display:block" de arriba (que por su
-       cuenta no centra verticalmente) - nunca conviven con contenido que haga overflow asi
-       que no les hace falta ser scrolleables. */
     position: absolute;
     top: 50%;
     left: 50%;
@@ -815,15 +754,8 @@ h1 {
 .preview-modal-imagen { display: block; margin: 0 auto; }
 .preview-modal-iframe { display: block; width: 100%; height: 100%; border: none; }
 .preview-modal-docx { background: #fff; padding: 20px; margin: 0 auto; width: fit-content; }
-/* pptx sin tocar (ya funcionaba bien): width:100% en block layout da lo mismo que daba
-   dentro del flex de antes, pptxjs arma su propio stage interno de ancho fijo. */
 .preview-modal-pptx { width: 100%; padding: 10px; }
 
-/* Excel (SheetJS): el aviso de "no hay graficos/imagenes" y las pestañas de hoja viven en
-   su propia barra FIJA (previewXlsxBarra en base.html), fuera de .preview-modal-cuerpo -
-   que es el unico que scrollea. Asi no se pierden de vista al scrollear una tabla larga o
-   ancha, ni se agrandan con el zoom/pan de la tabla (eso solo afecta a
-   .preview-modal-xlsx-tabla, lo unico que se le pasa a activarZoomPara). */
 .preview-modal-xlsx-barra {
     display: flex;
     flex-direction: column;
@@ -871,8 +803,6 @@ h1 {
 }
 .preview-modal-xlsx-tabla tr:nth-child(even) { background: #f7f5fb; }
 
-/* Barra de zoom (imagen/docx/pptx) y de "ajustar linea" (txt) - una de las dos, nunca las
-   dos juntas (ver mostrarToolbar en base.html). */
 .preview-modal-toolbar {
     display: flex;
     align-items: center;
@@ -919,16 +849,6 @@ h1 {
     margin: 0 2px;
 }
 #previewZoomPct { min-width: 42px; text-align: center; color: var(--text-muted); font-size: 0.85rem; }
-/* "zoom" (no "transform: scale") a proposito: transform no cambia el tamaño de layout del
-   elemento, asi que el contenedor nunca reserva espacio de scroll para lo que crece hacia
-   la izquierda/abajo - quedaba recortado aunque apareciera la barra de scroll. "zoom" si
-   cambia el tamaño real, el scroll entra solo a todo el contenido (crece desde la esquina
-   superior izquierda, que es la que queda ancorada con align-items/justify-content:
-   flex-start de .preview-modal-cuerpo). */
-/* "Mano" para arrastrar y desplazar la hoja (ver mousedown/mousemove y los botones
-   previewModoMouse/previewModoMano en base.html) - solo cursor de mano cuando ese modo
-   esta activo; en modo mouse (el que arranca por default) el cursor queda normal para
-   poder seleccionar y copiar texto sin que el drag se lo lleve puesto. */
 .preview-modal-cuerpo.zoom-activo.modo-mano { cursor: grab; }
 .preview-modal-cuerpo.zoom-activo.modo-mano.arrastrando { cursor: grabbing; user-select: none; }
 .preview-modal-txt {
@@ -984,10 +904,5 @@ h1 {
 .preview-modal-ipynb-output-error { background: var(--error-bg); color: var(--error-text); }
 .preview-modal-ipynb-output-imagen { max-width: 100%; display: block; }
 
-/* BUG (encontrado 2026-11-07): antes esto era opacity:0.5 en el <tr> entero, que tambien
-   apagaba visualmente el boton "Inhabilitada" (la unica forma de reactivarla) - quedaba
-   clickeable pero parecia un simple estado sin vida. Opacity en el <tr> se aplica a todo
-   su contenido sin que un hijo pueda "desopacarse" de nuevo, asi que la solucion es poner
-   la opacidad celda por celda y dejar afuera la del boton de Administrador. */
 .materia-fila-inactiva > td { opacity: 0.5; }
 .materia-fila-inactiva > td.materia-td-accion-admin { opacity: 1; }

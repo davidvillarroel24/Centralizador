@@ -14,8 +14,6 @@ from data.models import (
 )
 from services.utils import run_scraping
 
-# El storage de produccion (manifiesto de WhiteNoise) exige correr collectstatic antes de
-# poder renderizar cualquier {% static %}; en tests alcanza con el storage simple.
 SIN_MANIFIESTO = {
     'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
@@ -24,8 +22,6 @@ SIN_MANIFIESTO = {
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class PreparacionExtraccionTests(TestCase):
-    """Fase 1 de la guía de uso: avisos claros antes de extraer y botones de Moodle
-    deshabilitados mientras no haya cookie."""
 
     def setUp(self):
         self.user = User.objects.create_user(username='docente.prueba', password='clave-123')
@@ -40,10 +36,6 @@ class PreparacionExtraccionTests(TestCase):
         return self.client.post(reverse('dashboard'), datos, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
 
     def test_boton_1_sin_fechas_usa_el_default_institucional_en_vez_de_bloquear(self):
-        # Antes esto frenaba con "faltan fechas" (ver asegurar_config_tareas_default en
-        # data/models.py): ahora un docente que nunca entro a Configuracion ya tiene
-        # fechas/pesos default del año en curso, asi que no lo frena mas - el error
-        # restante es el de cookie, igual que en test_boton_1_con_fechas_no_frena_por_configuracion.
         respuesta = self._post_xhr('cargar_tareas')
         datos = respuesta.json()
         self.assertIn('cookie', datos['error'].lower())
@@ -53,14 +45,10 @@ class PreparacionExtraccionTests(TestCase):
         FechasParciales.objects.create(profesor=self.profesor, p1_inicio='2026-09-01', p1_fin='2026-10-15')
         respuesta = self._post_xhr('cargar_tareas')
         datos = respuesta.json()
-        # Sin cookie sigue sin poder extraer, pero el motivo ya no es la configuración.
         self.assertIn('cookie', datos['error'].lower())
         self.assertIsNone(datos['error_link'])
 
     def test_default_solo_completa_campos_sin_configurar(self):
-        # Parcial 1 ya tiene fecha (de un año cualquiera, no tiene que ser el actual) y
-        # mitek/etek ya tienen peso propio: eso no se toca. Parcial 2-4 y las otras 3
-        # categorias nunca se configuraron, asi que esos si se completan con el default.
         FechasParciales.objects.create(profesor=self.profesor, p1_inicio='2020-03-01', p1_fin='2020-04-20')
         PesosCategorias.objects.create(profesor=self.profesor, mitek=15, etek=25)
 
@@ -83,8 +71,6 @@ class PreparacionExtraccionTests(TestCase):
         self.assertEqual(html.count('requiere-cookie" disabled'), 4)
 
     def test_con_cookie_los_botones_de_moodle_estan_habilitados(self):
-        # La sesion usa signed_cookies (no se puede editar desde el test client): se usa el
-        # otro camino real, la cookie cifrada guardada en el Profesor, todavia vigente.
         self.profesor.moodle_cookie_cifrada = 'cifrada-de-prueba'
         self.profesor.moodle_cookie_guardada_en = timezone.now()
         self.profesor.save()
@@ -94,9 +80,6 @@ class PreparacionExtraccionTests(TestCase):
 
     def test_lista_antes_de_extraer_refleja_la_configuracion(self):
         FechasParciales.objects.create(profesor=self.profesor, p1_inicio='2026-09-01', p1_fin='2026-10-15')
-        # Las 5 categorias con valor propio (ninguna en 0): asegurar_config_tareas_default
-        # solo completa con el default institucional lo que esta sin configurar, asi que
-        # esto tiene que quedar exactamente como se guardo, sin que nada se le pise.
         PesosCategorias.objects.create(
             profesor=self.profesor, mitek=30, etek=30, training=20, designlab=10, examen=10,
         )
@@ -104,16 +87,11 @@ class PreparacionExtraccionTests(TestCase):
         self.assertTrue(prep['fechas_ok'])
         self.assertTrue(prep['pesos_ok'])
         self.assertEqual(prep['pesos_total'], 100)
-        self.assertFalse(prep['todo_ok'])  # falta la cookie
+        self.assertFalse(prep['todo_ok'])
 
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class ReasignarAutomaticoTests(TestCase):
-    """'Asignar automáticamente' del modal "Revisar asignación" (ver
-    run_reasignar_automatico_web en web/views.py): recalcula categoría/parcial por fecha de
-    cierre con la config ACTUAL, sin pasar por Moodle - para cuando esa config tenía una
-    fecha mal puesta (ej. un año equivocado) y se corrigió después (bug reportado
-    2026-11-10)."""
 
     def setUp(self):
         self.user = User.objects.create_user(username='docente.reasignar', password='clave-123')
@@ -140,8 +118,6 @@ class ReasignarAutomaticoTests(TestCase):
         return self.client.post(reverse('dashboard'), datos, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
 
     def test_recalcula_sin_volver_a_extraer_tras_corregir_las_fechas(self):
-        # Fechas mal configuradas (2025) mientras la tarea es de 2026: la tarea queda sin
-        # categoria/parcial.
         FechasParciales.objects.create(profesor=self.profesor, p1_inicio='2025-01-01', p1_fin='2025-04-01')
         PesosCategorias.objects.create(profesor=self.profesor, examen=100)
         self._post_xhr('reasignar_automatico')
@@ -149,8 +125,6 @@ class ReasignarAutomaticoTests(TestCase):
         self.assertIsNone(self.tarea.parcial)
         self.assertIsNone(self.tarea.categoria)
 
-        # Se corrigen las fechas (2026, sin tocar nada más) y se reasigna de nuevo sin
-        # pasar por "1." (sin cookie, sin Moodle): la tarea ahora sí debe quedar asignada.
         FechasParciales.objects.filter(profesor=self.profesor).update(p1_inicio='2026-01-01', p1_fin='2026-04-01')
         respuesta = self._post_xhr('reasignar_automatico')
         datos = respuesta.json()
@@ -167,8 +141,6 @@ class ReasignarAutomaticoTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class GuiaDeUsoTests(TestCase):
-    """La guía arranca sola la primera vez (Configuración, pasos 1-4), sigue en Extracción
-    (pasos 5-10) y deja de salir sola una vez terminada o cerrada."""
 
     def setUp(self):
         self.user = User.objects.create_user(username='docente.guia', password='clave-123')
@@ -234,26 +206,14 @@ class GuiaDeUsoTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class LoginSinProfesorTests(TestCase):
-    """El Administrador inicial se crea directo (no autoregistrado) y nunca tiene un
-    Profesor vinculado con su mismo nombre de usuario - el chequeo "el usuario debe
-    coincidir con un docente registrado" es para el flujo de autoregistro (ver
-    register_view) y no debería bloquear su login (bug reportado 2026-11-20: la cuenta
-    admin "tecba" no podía entrar ni guardar su cookie). Un Decano, en cambio, SIEMPRE tiene
-    Profesor: nace de ascender a un docente ya autoregistrado (gestionar_rol_docente exige
-    profesor.user, nunca crea una cuenta nueva) - no necesita (ni debe) esta excepción."""
 
     def test_administrador_sin_profesor_puede_iniciar_sesion(self):
         user = User.objects.create_user(username='admin.sinperfil', password='clave-123')
         PerfilUsuario.objects.create(user=user, rol=PerfilUsuario.ADMINISTRADOR)
         respuesta = self.client.post(reverse('login'), {'username': 'admin.sinperfil', 'password': 'clave-123'})
-        # 302 a Resumen o a la guía de uso (primera vez): lo que importa es que NO vuelva a
-        # mostrar el formulario de login con el error de "docente registrado".
         self.assertEqual(respuesta.status_code, 302)
 
     def test_decano_real_siempre_tiene_profesor_y_puede_iniciar_sesion(self):
-        # Caso real: un Decano nace de un Profesor ya autoregistrado (mismo username que su
-        # Profesor.nombre), nunca de una cuenta nueva - esto ya funcionaba sin ninguna
-        # excepción especial y debe seguir así.
         user = User.objects.create_user(username='decano.prueba', password='clave-123')
         Profesor.objects.create(
             moodle_id=777777, nombre='decano.prueba',
@@ -264,18 +224,12 @@ class LoginSinProfesorTests(TestCase):
         self.assertEqual(respuesta.status_code, 302)
 
     def test_decano_sin_profesor_sigue_bloqueado(self):
-        # Esto no debería poder pasar por la UI real (gestionar_rol_docente exige
-        # profesor.user), pero si alguna vez ocurre (dato corrupto, migración manual...) no
-        # hay que tratarlo como caso válido igual que al Administrador - sigue exigiendo el
-        # mismo chequeo que cualquier cuenta sin Profesor.
         user = User.objects.create_user(username='decano.sinperfil', password='clave-123')
         PerfilUsuario.objects.create(user=user, rol=PerfilUsuario.DECANO)
         respuesta = self.client.post(reverse('login'), {'username': 'decano.sinperfil', 'password': 'clave-123'})
         self.assertEqual(respuesta.context['error'], 'El usuario debe coincidir con un docente registrado.')
 
     def test_docente_que_no_coincide_con_ningun_profesor_sigue_bloqueado(self):
-        # El chequeo sigue vigente para quien no es Administrador: evita loguearse con una
-        # cuenta que no corresponde a ningun docente real.
         User.objects.create_user(username='nadie.conocido', password='clave-123')
         respuesta = self.client.post(reverse('login'), {'username': 'nadie.conocido', 'password': 'clave-123'})
         self.assertEqual(respuesta.context['error'], 'El usuario debe coincidir con un docente registrado.')
@@ -296,9 +250,6 @@ class LoginSinProfesorTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class RestablecerPasswordTests(TestCase):
-    """Recuperación de contraseña sin correo (Fase A, decisión 2026-11-27): el
-    Administrador le restablece la contraseña a un docente desde Docentes, lo que genera un
-    código de 6 dígitos que el docente usa en /recuperar/ para elegir una nueva."""
 
     def setUp(self):
         self.admin = User.objects.create_user(username='admin.reset', password='clave-123')
@@ -412,9 +363,6 @@ class RestablecerPasswordTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class ExtraccionDecanoTests(TestCase):
-    """Un Decano que además es Docente ve en Extracción su alcance asignado + lo que enseña.
-    Antes daba error 500: el alcance del Decano usa .distinct() y Django no deja unir con
-    `|` una consulta distinct con otra que no lo es."""
 
     def setUp(self):
         from data.models import Facultad, Carrera, Materia, PerfilUsuario
@@ -458,9 +406,6 @@ class ConfiguracionIncompletaTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class MateriaAvancesTests(TestCase):
-    """materia_avances (ver web/views.py) por cada rol - el mismo tipo de bug que rompio
-    cuando se agregaron las vistas de Decano (505 en extraccion) era un rol que la vista
-    nueva no contemplaba bien; esto cubre los 4 roles + materia fuera de alcance."""
 
     def setUp(self):
         self.facultad = Facultad.objects.create(nombre='Ingeniería')
@@ -496,7 +441,7 @@ class MateriaAvancesTests(TestCase):
 
         self.decano_user = User.objects.create_user(username='decano.prueba', password='clave-123')
         perfil_decano = PerfilUsuario.objects.create(user=self.decano_user, rol=PerfilUsuario.DECANO)
-        perfil_decano.carreras.add(self.carrera)  # NO incluye self.carrera_otra a proposito
+        perfil_decano.carreras.add(self.carrera)
 
         self.admin_user = User.objects.create_user(username='admin.prueba', password='clave-123')
         PerfilUsuario.objects.create(user=self.admin_user, rol=PerfilUsuario.ADMINISTRADOR)
@@ -539,7 +484,6 @@ class MateriaAvancesTests(TestCase):
         visitante = get_or_crear_visitante_compartido()
         self.client.force_login(visitante)
         resp = self.client.get(self._url(self.materia))
-        # requiere_rol redirige a resumen (no 403) para roles sin acceso a la pantalla.
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(resp.url, reverse('resumen'))
 
@@ -566,7 +510,6 @@ class MateriaAvancesTests(TestCase):
         entrega = act['entregas'][0]
         self.assertEqual(entrega['texto_en_linea'], 'Este es el link\nhttps://drive.example/x')
 
-        # La otra entrega (sin texto en línea) no debe traer basura en ese campo.
         otra_act = next(a for a in datos['actividades'] if a['titulo'] == 'Práctica 1')
         self.assertIsNone(otra_act['entregas'][0]['texto_en_linea'])
 
@@ -578,9 +521,6 @@ class MateriaAvancesTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class PrevisualizarArchivoTests(TestCase):
-    """previsualizar_archivo: de dónde saca la cookie de Moodle. Solo la de quien está
-    mirando (sesión o la guardada en su Profesor) - nunca la de otro docente, aunque dicte
-    esa materia y tenga una vigente."""
 
     def setUp(self):
         from data.cookie_crypto import cifrar_cookie
@@ -616,12 +556,9 @@ class PrevisualizarArchivoTests(TestCase):
         sesion = self.client.session
         sesion['MoodleSession'] = cookie
         sesion.save()
-        # Con SESSION_ENGINE signed_cookies la sesión ES la cookie: hay que reponerla a mano.
         self.client.cookies[settings.SESSION_COOKIE_NAME] = sesion.session_key
 
     def _moodle(self, cookies_validas):
-        """requests.get falso: con una cookie de cookies_validas devuelve el PDF; con
-        cualquier otra imita a Moodle, que redirige a su login (HTML con 200)."""
         def get(url, cookies=None, **kwargs):
             respuesta = mock.MagicMock(ok=True)
             if cookies['MoodleSession'] in cookies_validas:
@@ -699,10 +636,6 @@ class PrevisualizarArchivoTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class RecalcularPrediccionesTests(TestCase):
-    """Botón 'Recalcular predicciones' (/predicciones/): corre los 2 modelos ya
-    entrenados (services/ml/predictor.py) sobre el estado actual y pisa por completo las
-    PrediccionRiesgo de cada tipo. Usa los .joblib reales del repo, no un mock - esto
-    también sirve de prueba de que el pipeline de inferencia corre de punta a punta."""
 
     def setUp(self):
         carrera = Carrera.objects.create(facultad=Facultad.objects.create(nombre='Ingeniería'), nombre='Sistemas')
@@ -713,8 +646,6 @@ class RecalcularPrediccionesTests(TestCase):
         unidad = Unidad.objects.create(materia=materia, nombre='Unidad 1')
         self.estudiante = Estudiante.objects.create(moodle_userid=9001, nombre='Ana Pérez', email='ana9001@example.com')
 
-        # Dos tareas ya cerradas (historial real) con fechas bien separadas, para que el
-        # modelo de inactividad tenga una brecha real que evaluar.
         tarea_cerrada_1 = Tarea.objects.create(
             unidad=unidad, moodle_id=9101, titulo='Práctica 1', tipo='assign', categoria='etek',
             apertura='lunes, 25 de diciembre de 2023, 10:00',
@@ -733,11 +664,9 @@ class RecalcularPrediccionesTests(TestCase):
         )
         Entrega.objects.create(
             tarea=tarea_cerrada_2, estudiante=self.estudiante, estado='Enviado para calificar',
-            ultima_mod_entrega='martes, 20 de febrero de 2024, 09:00',  # +29 dias: brecha real
+            ultima_mod_entrega='martes, 20 de febrero de 2024, 09:00',
         )
 
-        # Tarea todavia abierta (cierre bien en el futuro) - lo que debe evaluar el
-        # modelo de acumulacion.
         self.tarea_abierta = Tarea.objects.create(
             unidad=unidad, moodle_id=9103, titulo='Práctica 3', tipo='assign', categoria='training',
             apertura='lunes, 1 de enero de 2029, 10:00',
@@ -811,9 +740,6 @@ class RecalcularPrediccionesTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class AlertasPrediccionesTests(TestCase):
-    """alertas_view: 'Sobrecarga' es una sola fuente de verdad (el modelo de acumulación,
-    ver README §11 C14) - vacía hasta la primera corrida, y requiere banda alta + un
-    mínimo de tareas pendientes a la vez; no una cuenta manual aparte."""
 
     def setUp(self):
         carrera = Carrera.objects.create(facultad=Facultad.objects.create(nombre='Ingeniería'), nombre='Sistemas')
@@ -829,8 +755,6 @@ class AlertasPrediccionesTests(TestCase):
             apertura='lunes, 1 de enero de 2029, 10:00', cierre='martes, 1 de enero de 2030, 10:00',
             url='https://moodle.example/mod/assign/view.php?id=9301',
         )
-        # 5 tareas sin entregar (>= el minimo default de 4) para que el estudiante
-        # cuente como "muchas tareas pendientes".
         for i in range(5):
             tarea = Tarea.objects.create(
                 unidad=unidad, moodle_id=9400 + i, titulo=f'Tarea {i}', tipo='assign', categoria='etek',
@@ -875,11 +799,10 @@ class AlertasPrediccionesTests(TestCase):
         )
         resp = self.client.get(reverse('alertas'))
         fila = resp.context['alertas_detalle']['estudiantes_sobrecarga'][0]
-        self.assertEqual(fila['probabilidad'], 0.5)  # promedio de 0.9 y 0.1
-        self.assertEqual(fila['banda'], PrediccionRiesgo.MEDIO)  # banda del promedio, no siempre "alto"
+        self.assertEqual(fila['probabilidad'], 0.5)
+        self.assertEqual(fila['banda'], PrediccionRiesgo.MEDIO)
 
     def test_sobrecarga_separa_abiertas_de_vencidas(self):
-        # Las 5 tareas del setUp cierran en 2030 (abiertas); agrego 2 ya vencidas aparte.
         for i in range(2):
             tarea_vencida = Tarea.objects.create(
                 unidad=self.tarea_abierta.unidad, moodle_id=9500 + i, titulo=f'Vencida {i}',
@@ -940,9 +863,6 @@ class AlertasPrediccionesTests(TestCase):
             url='https://moodle.example/mod/assign/view.php?id=9800',
         )
         Entrega.objects.create(tarea=tarea_vencida_mucho, estudiante=self.estudiante, estado='Sin entrega')
-        # self.tarea_abierta NO tiene Entrega propia (solo sirve para calificar al
-        # estudiante como "banda alta" en el setUp) - acá se la entrega también, para
-        # poder verificar que SU probabilidad puntual viaja junto con ella en el modal.
         Entrega.objects.create(tarea=self.tarea_abierta, estudiante=self.estudiante, estado='Sin entrega')
         PrediccionRiesgo.objects.create(
             estudiante=self.estudiante, tarea=self.tarea_abierta,
@@ -955,10 +875,7 @@ class AlertasPrediccionesTests(TestCase):
         self.assertEqual(datos['estudiante'], 'Ana Pérez')
         self.assertEqual(len(datos['grupos']['vencidas_hace_mucho']), 1)
         self.assertEqual(datos['grupos']['vencidas_hace_mucho'][0]['titulo'], 'Muy vencida')
-        # Las 5 del setUp + tarea_abierta cierran en 2030: quedan como "por vencer lejos".
         self.assertEqual(len(datos['grupos']['por_vencer_lejos']), 6)
-        # La probabilidad viaja con SU tarea puntual, no con las demás (que no tienen
-        # PrediccionRiesgo propia y deben quedar en None).
         por_titulo = {t['titulo']: t['probabilidad'] for t in datos['grupos']['por_vencer_lejos']}
         self.assertEqual(por_titulo[self.tarea_abierta.titulo], 0.77)
         self.assertIsNone(por_titulo['Tarea 0'])
@@ -981,7 +898,6 @@ class AlertasPrediccionesTests(TestCase):
         resp = self.client.get(reverse('alertas'))
         self.assertContains(resp, 'Ana Pérez')
         self.assertContains(resp, '0.40')
-        # Decisión 2026-11-23: nada de texto de advertencia sobre el recall del modelo.
         self.assertNotContains(resp, 'recall')
         self.assertNotContains(resp, 'referencial')
 
@@ -995,8 +911,6 @@ class AlertasPrediccionesTests(TestCase):
         self.assertEqual(detalle['inactivos_por_materia'][0]['materia'], 'Bases de Datos')
 
     def test_resumen_nunca_muestra_estudiantes_en_riesgo_alto(self):
-        # Decisión 2026-11-24: ese KPI se oculta de Resumen (sigue viéndose en Alertas,
-        # con más detalle) - ni con predicciones calculadas ni sin ellas.
         resp_sin = self.client.get(reverse('resumen'))
         self.assertNotIn('sobrecarga_calculada', resp_sin.context['kpis'])
         self.assertNotContains(resp_sin, 'Estudiantes en riesgo alto')
@@ -1011,11 +925,6 @@ class AlertasPrediccionesTests(TestCase):
 
 @override_settings(STORAGES=SIN_MANIFIESTO)
 class ResumenKpisTests(TestCase):
-    """KPIs de Resumen rediseñados 2026-11-24: solo materias activas, docentes con cuenta
-    sobre el total, estudiantes activos/posible abandono (acceso real, no proxy del
-    modelo), actividades NO entregadas (excluye a los de posible abandono), y "materias
-    con retraso" redefinido (Unidad con título placeholder "UT N: XXXX" que ya debería
-    tener contenido real según la fecha y los parciales configurados)."""
 
     def setUp(self):
         self.carrera = Carrera.objects.create(facultad=Facultad.objects.create(nombre='Ingeniería'), nombre='Sistemas')
@@ -1075,8 +984,6 @@ class ResumenKpisTests(TestCase):
         self.assertEqual(resp.context['kpis']['estudiantes_posible_abandono'], 1)
 
     def test_actividades_no_entregadas_excluye_a_los_de_posible_abandono(self):
-        # La tarea la deben los dos estudiantes, pero solo el activo cuenta - si ya la
-        # deben solo los de posible abandono, no debería sumar acá.
         resp = self.client.get(reverse('resumen'))
         self.assertEqual(resp.context['kpis']['actividades_no_entregadas'], 1)
 
@@ -1090,10 +997,6 @@ class ResumenKpisTests(TestCase):
         self.assertEqual(resp.context['kpis']['materias_con_retraso'], 1)
 
     def test_materias_con_retraso_no_alerta_antes_de_que_le_toque(self):
-        # UT 8 todavía no debería tener contenido: con unidades_por_parcial=2 (default) y
-        # solo el parcial 1 en curso (los parciales 2-4 configurados explícitamente en el
-        # futuro, para que no entre el default institucional), lo esperado hasta ahora es
-        # UT 1-2.
         Unidad.objects.create(materia=self.materia_activa, nombre='UT 8: XXXX')
         futuro = timezone.now().date() + timedelta(days=200)
         FechasParciales.objects.create(
@@ -1107,8 +1010,6 @@ class ResumenKpisTests(TestCase):
         self.assertEqual(resp.context['kpis']['materias_con_retraso'], 0)
 
     def test_materias_con_retraso_sin_fechas_configuradas_usa_el_default_institucional(self):
-        # Decisión 2026-11-24: una materia cuyo profesor nunca configuró FechasParciales no
-        # queda afuera para siempre - se usa el rango institucional por defecto para juzgarla.
         Unidad.objects.create(materia=self.materia_activa, nombre='UT 1: XXXX')
         resp = self.client.get(reverse('resumen'))
         self.assertEqual(resp.context['kpis']['materias_con_retraso'], 1)

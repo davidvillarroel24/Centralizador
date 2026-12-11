@@ -1,19 +1,3 @@
-"""Material de apoyo subido por un docente como actividad tipo 'url' en Moodle (el campo
-Tarea.tipo='url' es un catch-all en la BD para todo lo que no es 'assign': recursos de
-enlace externo de verdad, archivos subidos, y tambien cuestionarios - que no tienen nada
-que extraer). Para cada Tarea tipo 'url' se busca, en este orden:
-
-1. El link externo (Drive, YouTube, lo que sea) que el docente puso - en un recurso tipo
-   URL real esta en div.urlworkaround; en un recurso de archivo puede estar pegado como
-   texto en la descripcion, que Moodle auto-convierte en <a> (confirmado 2026-11-10 con
-   HTML real de varios cursos).
-2. Si no hay link (o el que hay es un placeholder sin reemplazar, ej. "enlacedrive.com"),
-   el archivo propio de Moodle - nombre + url directa, para poder previsualizarlo con el
-   visor de siempre (ArchivoTarea) en vez de dejarlo vacio.
-
-Nunca ambos a la vez: si el docente puso un link, es ese el material a compartir; el
-archivo propio queda de respaldo solo cuando no hay ningun link usable.
-"""
 import re
 
 import aiohttp
@@ -25,9 +9,6 @@ from .tareas import SesionExpiradaError
 
 CLIENT_TIMEOUT = aiohttp.ClientTimeout(total=30)
 
-# Dominios de relleno que algunos docentes dejaron sin reemplazar al copiar la plantilla
-# del recurso (confirmado en varios cursos - siempre el mismo texto, con o sin errores de
-# tipeo en el esquema) - un link asi no sirve, se descarta igual que si no hubiera ninguno.
 DOMINIOS_PLACEHOLDER = {"enlacedrive.com", "enlacedrieve.com"}
 
 
@@ -58,8 +39,6 @@ def _primer_enlace_externo(soup):
 
 
 def _archivo_embebido(soup):
-    """Sin link externo: el archivo propio, si la pagina lo muestra embebido (ej. una
-    imagen con "Mostrar: Incrustado") - nombre + url directa del archivo en Moodle."""
     main = soup.find(attrs={"role": "main"})
     if not main:
         return None
@@ -88,9 +67,6 @@ async def _fetch_material(session, url, semaphore):
             content_type = resp.content_type or ""
             es_html = content_type.startswith("text/") or "html" in content_type
             if not es_html:
-                # "Mostrar: Automatico" en un recurso de archivo: esta URL YA es el
-                # archivo (la redireccion ya se siguio sola), no hay pagina intermedia
-                # que pedir ni descripcion que leer.
                 return {
                     "enlace_externo": None,
                     "archivo": {
@@ -118,9 +94,6 @@ async def _procesar_una(session, tarea, semaphore):
 
 
 async def obtener_materiales_async(moodle, tareas, stop_event=None):
-    """`tareas`: lista de dicts {'moodle_id', 'url'} (una por Tarea tipo 'url' a revisar).
-    Semaphore creado aca (no a nivel de modulo) - mismo motivo que el resto de los
-    scrapers: queda atado al event loop de ESTE asyncio.run()."""
     semaphore = asyncio.Semaphore(5)
     cookies = moodle.session.cookies.get_dict()
     resultados = []

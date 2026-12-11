@@ -1,7 +1,3 @@
-// Service worker (Manifest V3): el unico lugar que toca la API sensible (chrome.cookies).
-// No persiste nada - cada mensaje dispara una lectura fresca de la cookie y la devuelve
-// una sola vez al content script que la pidio.
-
 const MOODLE_URL = "https://tecbamoodle.com";
 const COOKIE_NAME = "MoodleSession";
 
@@ -23,5 +19,5 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true, value: cookie.value });
   });
 
-  return true; // respuesta asincrona
+  return true;
 });

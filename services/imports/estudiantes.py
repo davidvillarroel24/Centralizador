@@ -42,11 +42,6 @@ def importar_estudiantes():
 
         for est in estudiantes:
 
-            # BUG (encontrado 2026-11-05): un Decano ve esta misma planilla sin columna de
-            # correo (detallesprofesores.py::ORDEN_DECANO), asi que "email" puede venir None,
-            # "" o faltar directamente - nunca se asume que esta. Se normaliza todo eso a
-            # None (nunca "", que con unique=True chocaria entre dos estudiantes sin correo
-            # todavia) para guardar "no tengo el dato" de forma explicita.
             nombre = est.get("nombre") or ""
             email = (est.get("email") or "").strip() or None
 
@@ -56,11 +51,6 @@ def importar_estudiantes():
             )
 
             if not creado:
-                # get_or_create() solo usa "defaults" al crear - si el estudiante ya
-                # existia (por ej. lo creo un Decano sin correo), una extraccion posterior
-                # de un Docente con el correo real antes se perdia en silencio. Se
-                # actualiza aca, y solo con datos no vacios: nunca se pisa un nombre/correo
-                # ya guardado con uno en blanco.
                 cambios = []
                 if nombre and estudiante.nombre != nombre:
                     estudiante.nombre = nombre
@@ -108,9 +98,6 @@ def importar_estudiantes():
                 }
             )
 
-            # Nota: el JSON trae "archivos"/"archivosurl" por entrega, pero no existe un
-            # modelo ArchivoEntrega (solo ArchivoTarea, a nivel de tarea) - se omite el
-            # guardado de adjuntos por estudiante hasta que se defina ese modelo.
 
             total_entregas += 1
 

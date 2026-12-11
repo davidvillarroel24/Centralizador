@@ -13,7 +13,7 @@ def parsear_fecha(fecha_str):
 
     try:
         partes = fecha_str.lower().split(",")
-        fecha = partes[1].strip()  # "14 de abril de 2025"
+        fecha = partes[1].strip()
         dia, _, mes, _, anio = fecha.split()
         mes_num = meses[mes]
 
@@ -127,7 +127,6 @@ def editar_tareas_interactivamente(asignaciones):
             print(f"\nEditando: {tarea['titulo']} (ID: {tarea['id']})")
             print(f"Actual → Categoría: {tarea['categoria']} | Parcial: {tarea['parcial']}")
 
-            # --- editar categoría ---
             nueva_cat = input("Nueva categoría (M/E/T/D/X o Enter para mantener): ").upper().strip()
 
             if nueva_cat:
@@ -136,7 +135,6 @@ def editar_tareas_interactivamente(asignaciones):
                 else:
                     print("❌ Categoría inválida (no se cambió)")
 
-            # --- editar parcial ---
             nuevo_parcial = input("Nuevo parcial (1-4 o Enter para mantener): ").strip()
 
             if nuevo_parcial:
@@ -147,7 +145,6 @@ def editar_tareas_interactivamente(asignaciones):
 
             print("✅ Tarea actualizada")
 
-            # 🔥 volver a mostrar resumen actualizado
             mostrar_resumen_tareas(asignaciones, ordenar=False)
 
         except ValueError:
@@ -160,7 +157,6 @@ def generar_config_final(asignaciones, config_base):
     pesos = config_base["pesos_default"]
     rangos = config_base["rangos_parciales"]
 
-    # Crear estructura base de parciales
     parciales_map = {}
 
     for r in rangos:
@@ -177,7 +173,6 @@ def generar_config_final(asignaciones, config_base):
             }
         }
 
-    # Llenar tareas
     errores = []
 
     for t in asignaciones:
@@ -195,7 +190,6 @@ def generar_config_final(asignaciones, config_base):
 
         parciales_map[parcial]["categorias"][categoria]["tareas"].append(tarea_id)
 
-    # Convertir a lista ordenada
     config_final = {
         "evaluaciones": list(parciales_map.values())
     }

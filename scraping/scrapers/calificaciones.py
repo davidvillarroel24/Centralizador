@@ -6,7 +6,6 @@ import random
 semaphore = asyncio.Semaphore(5)
 
 async def fetch(session, url):
-    """Descarga HTML con aiohttp"""
     async with semaphore:
         await asyncio.sleep(random.uniform(0.5, 1.5))
         async with session.get(url) as resp:
@@ -28,12 +27,10 @@ async def obtener_calificaciones_async(moodle,grade_url):
 
                 for tarea in contenido:
                     if "/assign/view" in tarea["url"]:
-                        # cada tarea se procesa en paralelo
                         tasks.append(
                             procesar_calificacion(session, tarea["url"], grade["unidad"], tarea["Titulo"])
                         )
 
-        # Ejecutamos todas las descargas concurrentemente
         resultados = await asyncio.gather(*tasks)
         resultado.extend(resultados)
 
@@ -41,11 +38,9 @@ async def obtener_calificaciones_async(moodle,grade_url):
 
 
 async def procesar_calificacion(session, url, unidad, titulo):
-    """Procesa la calificación de una tarea"""
     html = await fetch(session, url)
     soup = BeautifulSoup(html, "html.parser")
 
-    # ---------- TABLA DE MI TRABAJO ----------
     trabajo_dict = {
         "Estado de la entrega": None,
         "Estado de la calificación": None,
@@ -82,7 +77,6 @@ async def procesar_calificacion(session, url, unidad, titulo):
             else:
                 trabajo_dict[key] = val
 
-    # ---------- TABLA DE NOTAS ----------
     nota_dict = {
         "Calificación": None,
         "Calificado sobre": None,

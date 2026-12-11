@@ -1,4 +1,3 @@
-/* Sidebar styles for base layout */
 .app-shell{
   display:flex;
   min-height:100vh;
@@ -19,10 +18,6 @@
   padding:20px;
   border-right:1px solid rgba(var(--accent-purple-rgb),0.06);
   transition: background-color 0.2s ease, color 0.2s ease;
-  /* Se queda clavado en la ventana (en vez de scrollear junto con el contenido
-     principal, que suele ser mas alto que la pantalla) - solo en el layout de
-     escritorio: en el breakpoint de abajo (<900px) el sidebar pasa a ser una
-     barra horizontal arriba del contenido, donde "pegado a la ventana" no aplica. */
   position: sticky;
   top: 0;
   height: 100vh;
@@ -88,8 +83,6 @@
 .kpi-card{ background:var(--card-bg); padding:16px; border-radius:12px; text-align:center; }
 .list{ padding-left:16px; }
 
-/* DataTables genera su propio wrapper; lo dejamos scrollear horizontal en vez de
-   romper el layout de la pagina cuando la tabla es mas ancha que la pantalla. */
 .dataTables_wrapper{
   width:100%;
   overflow-x:auto;
@@ -117,8 +110,6 @@ table.dataTable{
   .sidebar-toggle{
     display:inline-flex;
   }
-  /* Colapsado por defecto: el menú no ocupa espacio ni empuja el contenido
-     hacia abajo hasta que se abre con el botón hamburguesa. */
   .sidebar nav{
     max-height:0;
     overflow:hidden;

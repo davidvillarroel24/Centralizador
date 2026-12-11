@@ -9,16 +9,6 @@ import re
 
 
 def import_asignacion_from_json():
-    """Importa asignacion.json (salida de 'Asignar tareas': categoria + parcial por
-    tarea, agrupados por evaluacion) hacia las columnas Tarea.categoria/Tarea.parcial.
-    Boton separado a proposito (no se ejecuta solo como parte de 'Asignar tareas') para
-    poder revisar/editar asignacion.json a mano antes de confirmarlo en la base, igual que
-    'Importar tareas a BD' es un paso aparte de 'Extraer tareas del curso'.
-
-    El numero de parcial es la posicion de la evaluacion en la lista (1, 2, 3...), igual
-    que ya asume generar_excel() en services/imports/... (run_export.py) - asignacion.json
-    nunca guarda el numero de parcial como campo propio, solo en el texto "nombre".
-    """
     config_final = cargarjson.cargar_asignaciones()
     actualizadas = 0
     no_encontradas = 0
@@ -39,26 +29,15 @@ def import_asignacion_from_json():
 
 
 def import_tareas_from_json():
-    """Importa tareas desde el JSON generado por el scraper hacia los modelos básicos.
-    Crea entidades mínimas para Facultad/Carrera si no existen.
-    """
     cursos = cargarjson.cargar_tareas()
     created = {'materias': 0, 'unidades': 0, 'tareas': 0, 'skipped': 0, 'materias_url_corregida': 0}
 
-    # Asegurar una carrera por defecto
     facultad, _ = Facultad.objects.get_or_create(nombre=NOMBRE_FACULTAD_IMPORTADAS)
     carrera, _ = Carrera.objects.get_or_create(facultad=facultad, nombre=NOMBRE_FACULTAD_IMPORTADAS)
 
-    # cursos.json es la fuente confiable de la URL real del curso (tareas.json solo trae
-    # asignatura + tareas, no la url del curso en si). Se usa tanto para crear Materias
-    # nuevas como para corregir moodle_url en Materias ya creadas con un valor incorrecto
-    # (bug historico: se guardaba la url de la primera tarea de la seccion 1 -que puede ser
-    # cualquier recurso, no el curso- en vez de la url del curso).
     try:
         cursos_con_url = cargarjson.cargar_cursos()
     except Exception:
-        # cursos.json es un cache local del scraper (gitignored, no existe en Render);
-        # si falta, simplemente no hay con que corregir moodle_url en esta corrida.
         cursos_con_url = []
     urls_por_asignatura = {
         c.get('asignatura'): c.get('url')
@@ -72,9 +51,7 @@ def import_tareas_from_json():
             created['skipped'] += 1
             continue
 
-        # usar la asignatura completa como moodle_nombre
         moodle_nombre = asignatura
-        # intentar inferir gestion (año) desde el texto
         gestion_match = re.search(r"(\d{4})", asignatura)
         gestion = int(gestion_match.group(1)) if gestion_match else 0
 
@@ -91,7 +68,6 @@ def import_tareas_from_json():
             materia.save(update_fields=['moodle_url'])
             created['materias_url_corregida'] += 1
 
-        # procesar unidades y tareas
         for unidad_obj in curso.get('tareas', []):
             unidad_nombre = unidad_obj.get('unidad') or 'Sin unidad'
             unidad, created_u = Unidad.objects.get_or_create(materia=materia, nombre=unidad_nombre)
@@ -121,7 +97,6 @@ def import_tareas_from_json():
                     }
                 )
                 if not created_t:
-                    # actualizar campos básicos por si cambiaron
                     tarea.unidad = unidad
                     tarea.titulo = titulo
                     tarea.apertura = apertura
@@ -135,11 +110,6 @@ def import_tareas_from_json():
 
 
 def import_participantes_a_accesos():
-    """Importa participantes.json (padron de /user/index.php?id=<curso>, ver
-    scraping/scrapers/participantes.py) hacia AccesoCurso - una fila por (materia,
-    moodle_userid), sirve tanto para estudiantes como para profesores (ver comentario en
-    AccesoCurso). No toca Estudiante/Profesor para nada; los reportes resuelven la
-    identidad por moodle_userid cuando hace falta."""
     participantes = cargarjson.cargar_participantes()
     resultado = {'actualizados': 0, 'creados': 0, 'omitidos': 0}
 
@@ -169,12 +139,6 @@ def import_participantes_a_accesos():
 
 
 def import_materiales_from_json():
-    """Importa materiales.json (salida de 'Extraer material de apoyo', ver
-    scraping/scrapers/materiales.py) hacia Tarea.url_entrega (el link externo que puso el
-    docente) o ArchivoTarea (su archivo propio, cuando no hay link) - se reusan estos dos
-    campos/tabla ya existentes en vez de agregar uno nuevo, igual criterio que
-    detalles_tareas.py usa para las tareas tipo assign; aca `tipo` ya los distingue, asi
-    que no hay colision real de significado por fila."""
     materiales = cargarjson.cargar_materiales()
     resultado = {'con_enlace': 0, 'con_archivo': 0, 'sin_nada': 0, 'no_encontradas': 0}
 

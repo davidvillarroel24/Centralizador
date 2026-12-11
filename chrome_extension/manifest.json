@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Centralizador TECBA - Captura cookie Moodle",
   "short_name": "Captura cookie Moodle",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Captura tu cookie de sesión de Moodle (MoodleSession) y, con tu confirmación, la envía cifrada al servidor de Centralizador TECBA - sin copiarla a mano desde las herramientas de desarrollador ni mostrarla en pantalla.",
   "icons": {
     "16": "icons/icon16.png",

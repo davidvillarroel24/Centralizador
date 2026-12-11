@@ -1,14 +1,5 @@
-// Guía de uso: globos que resaltan cada parte de Configuración (pasos 1-4) y de
-// Extracción (pasos 5-10). Usa Driver.js (cargado en base.html). La página dice si arranca
-// y en qué tramo a través de <script id="tourConfig"> (ver views.contexto_tour):
-//   - Configuración la arranca sola mientras el usuario no la haya visto, o con ?tour=1
-//     (ítem "Guía de uso" del menú).
-//   - El paso 4 lleva a Extracción con ?tour=extraccion, donde sigue en el paso 5.
-// Al terminarla o cerrarla en cualquier paso se marca como vista (no vuelve a salir sola).
 (function () {
   var TOTAL = 10;
-  // Si el usuario guarda la configuración en medio de la guía, la página se recarga: se
-  // anota en qué paso iba para retomarla ahí.
   var CLAVE_RETOMAR = 'centralizador-guia-retomar';
 
   var PASOS_CONFIGURACION = [
@@ -104,7 +95,6 @@
     }).catch(function () {});
   }
 
-  // Quita ?tour=... de la barra de direcciones: recargar la página no reinicia la guía.
   function limpiarUrl() {
     var url = new URL(window.location.href);
     if (!url.searchParams.has('tour')) return;
@@ -112,7 +102,6 @@
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
   }
 
-  // Formulario de fechas y pesos de Configuración (no existe en otras páginas).
   function formularioConfig() {
     var fechas = document.getElementById('fechas');
     return fechas ? fechas.closest('form') : null;
@@ -134,18 +123,14 @@
         description: paso.texto,
       };
       if (paso.siguiente) popover.nextBtnText = paso.siguiente;
-      // Primer paso de cada página (1 y 5): no hay "anterior" al que volver.
       if (i === 0) popover.showButtons = ['next', 'close'];
       if (paso.irA) {
         popover.onNextClick = function () {
           var form = formularioConCambios();
           if (form) {
-            // Cambios sin guardar en fechas/pesos: se guardan y la guía sigue en este paso.
             try { sessionStorage.setItem(CLAVE_RETOMAR, String(i)); } catch (e) {}
             navegando = true;
             form.requestSubmit();
-            // Si el navegador frena el envío (ej. una fecha inválida), la página no se va:
-            // cerrar la guía después tiene que volver a marcarla como vista.
             setTimeout(function () {
               navegando = false;
               try { sessionStorage.removeItem(CLAVE_RETOMAR); } catch (e) {}
@@ -156,7 +141,6 @@
           window.location.href = config[paso.irA];
         };
       }
-      // Elemento que no está en la página (ej. cuenta sin docente vinculado): globo centrado.
       var el = paso.elemento && document.querySelector(paso.elemento);
       return el ? { element: el, popover: popover } : { popover: popover };
     });
@@ -190,11 +174,9 @@
       retomar = sessionStorage.getItem(CLAVE_RETOMAR);
       sessionStorage.removeItem(CLAVE_RETOMAR);
     } catch (e) {}
-    // Si el guardado falló, no se retoma: el mensaje de error queda a la vista.
     if (retomar !== null && (!form || document.querySelector('.message.card.error'))) retomar = null;
 
     if (retomar !== null) {
-      // Se acaba de guardar en medio de la guía: el aviso de "guardado" va dentro del globo.
       if (window.Swal && Swal.isVisible()) Swal.close();
       var indice = parseInt(retomar, 10);
       var pasos = PASOS_CONFIGURACION.slice();

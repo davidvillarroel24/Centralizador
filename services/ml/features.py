@@ -1,34 +1,16 @@
-"""Features compartidas entre el entrenamiento (exportar_dataset_ml, que arma los CSV
-para Colab) y la inferencia en vivo (services/ml/predictor.py). UNA sola implementación
-de cada cuenta (dia_semana_cierre, pct_atrasos_previos, brecha_anterior_dias...) para que
-nunca diverjan entre lo que el modelo aprendió y lo que se le pide que prediga - el mismo
-tipo de bug que ya encontramos y arreglamos con el "texto en línea" (dos caminos de código
-calculando "lo mismo" terminan divergiendo sin que nadie lo note).
-
-Los nombres/columnas acá coinciden exactamente con feature_names_in_ de los .joblib
-entrenados (ver data/ml/modelo_acumulacion.joblib / modelo_inactividad.joblib)."""
 from collections import defaultdict
 from datetime import datetime
 
 from data.models import Entrega
 
-# Mismo diccionario que web/views.py::MESES, duplicado a propósito (ver
-# exportar_dataset_ml.py original): este módulo no depende de web para poder usarse
-# también desde comandos de consola/cron.
 MESES = {
     'enero': 1, 'febrero': 2, 'marzo': 3, 'abril': 4, 'mayo': 5, 'junio': 6,
     'julio': 7, 'agosto': 8, 'septiembre': 9, 'octubre': 10, 'noviembre': 11, 'diciembre': 12,
 }
 
-# Umbral de "inactividad prolongada" usado al entrenar el modelo 2 (ver sección 5.4 del
-# documento de requerimientos): días sin una entrega (evento de acceso simulado) antes de
-# considerar que hubo un bache de inactividad.
 UMBRAL_INACTIVIDAD_DIAS = 14
-VENTANA_RITMO_DIAS = 30  # "cuántas entregas/tareas tuvo en los últimos N días" (modelo 2)
+VENTANA_RITMO_DIAS = 30
 
-# Una categoría queda afuera como base de la codificación one-hot (drop_first): al
-# entrenar en Colab, pandas.get_dummies ordenó las categorías alfabéticamente y dejó
-# "examen" como esa base - por eso no tiene columna propia acá.
 CATEGORIAS_ONEHOT = ['designlab', 'etek', 'mitek', 'training']
 
 COLUMNAS_ACUMULACION = [
@@ -43,10 +25,6 @@ COLUMNAS_INACTIVIDAD = [
 
 
 def parse_fecha_hora(texto):
-    """Tarea.apertura/cierre y Entrega.ultima_mod_entrega llegan de Moodle como texto
-    absoluto ("lunes, 7 de julio de 2025, 20:30"), a diferencia de AccesoCurso.ultimo_acceso
-    (relativo, "119 dias 14 horas") - por eso esto no depende de cuando se extrajo el dato,
-    siempre da la misma fecha sin importar qué día se corra."""
     if not texto:
         return None
     try:
@@ -63,11 +41,6 @@ def parse_fecha_hora(texto):
 
 
 def cargar_entregas_cerradas(estudiante_id=None):
-    """Entregas de tareas tipo 'assign' YA CERRADAS (el resultado - a tiempo/tarde/sin
-    entregar - ya se conoce por completo), agrupadas por estudiante y ordenadas
-    cronológicamente por el cierre de la tarea. Cada entrega queda con cierre_dt/
-    apertura_dt/entrega_dt/atraso_horas ya resueltos. Mismo filtro para entrenamiento e
-    inferencia - es lo que hace que ambos usen exactamente el mismo universo de datos."""
     ahora = datetime.now()
     qs = Entrega.objects.filter(tarea__tipo='assign', tarea__unidad__materia__activo=True)
     if estudiante_id is not None:
@@ -110,17 +83,12 @@ def _categoria_onehot(categoria):
     return {f'categoria_{c}': int(categoria == c) for c in CATEGORIAS_ONEHOT}
 
 
-# ------------------------------------------------------------- modelo 1: acumulación ----
 def fila_acumulacion(entrega, n_previas, n_atrasos_previos, n_sin_entrega_previos):
-    """Las 10 features del modelo de acumulación para UNA tarea/entrega, dado el estado
-    del historial justo ANTES de ella. Usado fila por fila (avanzando el historial) al
-    exportar el dataset, y una sola vez (con el historial completo hasta hoy) al predecir
-    en vivo sobre una tarea todavía abierta."""
     anticipacion_horas = None
     if entrega.apertura_dt:
         anticipacion_horas = (entrega.cierre_dt - entrega.apertura_dt).total_seconds() / 3600
     fila = {
-        'dia_semana_cierre': entrega.cierre_dt.weekday(),  # 0=lunes .. 6=domingo
+        'dia_semana_cierre': entrega.cierre_dt.weekday(),
         'hora_cierre': entrega.cierre_dt.hour,
         'anticipacion_horas': round(anticipacion_horas, 1) if anticipacion_horas is not None else None,
         'n_tareas_previas': n_previas,
@@ -132,10 +100,6 @@ def fila_acumulacion(entrega, n_previas, n_atrasos_previos, n_sin_entrega_previo
 
 
 def historial_acumulacion_hasta_ahora(entregas_cerradas_estudiante):
-    """n_previas/n_atrasos_previos/n_sin_entrega_previos TOTALES de un estudiante, tras
-    procesar todo su historial de tareas ya cerradas - el mismo acumulador que se avanza
-    fila a fila al exportar, pero evaluado al final: "cómo está su historial ahora", para
-    aplicarlo a una tarea todavía abierta."""
     n_previas = n_atrasos = n_sin_entrega = 0
     for e in entregas_cerradas_estudiante:
         if e.entrega_dt is None:
@@ -146,24 +110,13 @@ def historial_acumulacion_hasta_ahora(entregas_cerradas_estudiante):
     return n_previas, n_atrasos, n_sin_entrega
 
 
-# -------------------------------------------------------------- modelo 2: inactividad ---
 def eventos_de_acceso_simulado(entregas_cerradas_estudiante):
-    """Entregas con fecha real (las únicas que sirven de "evento de acceso simulado"),
-    ordenadas cronológicamente - mismo recorte que usa el entrenamiento."""
     eventos = [e for e in entregas_cerradas_estudiante if e.entrega_dt]
     eventos.sort(key=lambda e: e.entrega_dt)
     return eventos
 
 
 def fila_inactividad_posicional(evento_actual, previos, eventos_totales):
-    """Las 4 features "posicionales" del modelo de inactividad (todo menos
-    anticipacion_horas, que se calcula distinto en entrenamiento vs. inferencia - ver
-    predictor.py), ancladas en `evento_actual`: brecha hasta el evento anterior, promedio
-    de brechas previas, y ritmo de entregas/publicaciones en los últimos 30 días contados
-    desde `evento_actual`. Mismo cálculo para entrenamiento (evento_actual = cada entrega,
-    salvo la última) y para inferencia (evento_actual = la ÚLTIMA entrega real del
-    estudiante, que es la única donde todavía no se sabe si va a tardar 14+ días en la
-    próxima)."""
     gaps_previos = [
         (previos[j + 1].entrega_dt - previos[j].entrega_dt).total_seconds() / 86400
         for j in range(len(previos) - 1)
@@ -185,10 +138,6 @@ def fila_inactividad_posicional(evento_actual, previos, eventos_totales):
 
 
 def anticipacion_horas_de(evento):
-    """anticipacion_horas de UNA entrega puntual (apertura->cierre de su tarea). Se usa
-    tal cual al entrenar (la tarea de esa entrega concreta) y se promedia sobre el
-    historial para inferencia (ver predictor.py: no hay una "tarea actual" equivalente en
-    vivo para el modelo de inactividad)."""
     if not evento.apertura_dt:
         return None
     return (evento.cierre_dt - evento.apertura_dt).total_seconds() / 3600

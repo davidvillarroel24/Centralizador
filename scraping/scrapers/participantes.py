@@ -1,7 +1,3 @@
-#Extrae el padron de inscritos (estudiantes y profesores) de un curso, con su ultimo
-#acceso, via /user/index.php?id=<curso> - a diferencia de obtener_tareas_docente_async
-#(detallesprofesores.py), que solo ve a quien entrego ALGO en una tarea, esto trae a
-#TODOS los inscritos, incluyendo a quien nunca entrego nada.
 import re
 
 import aiohttp
@@ -12,18 +8,10 @@ from .tareas import SesionExpiradaError
 
 CLIENT_TIMEOUT = aiohttp.ClientTimeout(total=30)
 
-# Piso acordado: de sobra para cualquier curso de TECBA, sin inflar el HTML de mas (Moodle
-# arma la lista de accesibilidad aria-controls de cada encabezado con este numero, no con
-# la cantidad real de filas - pedir de mas solo hincha el archivo sin necesidad). Un admin
-# puede subirlo si hiciera falta, pero nunca baja de esto.
 PERPAGE_MINIMO = 300
 
 
 def _mapear_columnas(soup):
-    """{indice_c: texto_header} a partir de <th class="header cN"> - las columnas reales
-    cambian segun el permiso de quien tiene la cookie (ver conversacion: un profesor sin
-    permiso de edicion ve menos columnas que uno con permiso completo), asi que no se
-    puede asumir un indice fijo."""
     columnas = {}
     for th in soup.select('table#participants thead th[class*="header c"]'):
         m = re.search(r"\bc(\d+)\b", " ".join(th.get("class", [])))
@@ -41,9 +29,6 @@ def _encontrar_indice(columnas, *palabras_clave):
 
 
 def parsear_participantes(html, materia_id):
-    """Una fila de la tabla -> un dict. Campos opcionales (roles, ultimo_acceso, fechas de
-    matricula) quedan en None/[] cuando la cuenta que extrajo no tiene permiso para verlos
-    - confirmado con cursos reales que algunas cuentas ven una tabla reducida."""
     soup = BeautifulSoup(html, "html.parser")
     tabla = soup.find("table", id="participants")
     if not tabla:
@@ -112,13 +97,6 @@ def parsear_participantes(html, materia_id):
 
 
 def ultima_pagina(html):
-    """Indice (desde 0) de la ultima pagina de una tabla de Moodle, 0 si no hay paginacion.
-    Sale de la barra de paginas, de dos formas: page=N en el href (tablas comunes, como la
-    planilla de calificacion) o data-page-number="N" (desde 1) en las tablas dinamicas como
-    la de participantes, que dibujan sus links con href="#" - antes esos se descartaban y
-    nunca se pedia la pagina 2. Se toma el mayor y no se siguen los links uno por uno: con
-    muchas paginas Moodle muestra "1 2 3 ... 9" y se saltaban las del medio. La barra A-Z de
-    nombres (tifirst=/tilast=) tambien usa class="page-link" y no cuenta."""
     soup = BeautifulSoup(html, "html.parser")
     ultima = 0
     for el in soup.select(
@@ -158,8 +136,6 @@ async def fetch_participantes_curso(session, url_base, materia_id, perpage, sema
     if ultima:
         print(f"[participantes] materia_id={materia_id}: paginacion detectada ({ultima} pagina(s) mas) - perpage={perpage} no alcanzo")
 
-    # La URL de cada pagina se arma aca (mismo perpage que la primera) en vez de usar el
-    # href del link: en la tabla dinamica ese href es "#".
     for num_pagina in range(1, ultima + 1):
         if stop_event is not None and stop_event.is_set():
             break
@@ -174,17 +150,11 @@ async def fetch_participantes_curso(session, url_base, materia_id, perpage, sema
         print(f"[participantes] materia_id={materia_id}: +{len(nuevos)} fila(s) de la pagina {num_pagina}")
         participantes.extend(nuevos)
 
-    # Por si una pagina se repite (alguien se matriculo mientras se extraia y la lista se corrio).
     vistos = set()
     return [p for p in participantes if not (p["moodle_userid"] in vistos or vistos.add(p["moodle_userid"]))]
 
 
 async def obtener_participantes_async(moodle, cursos, stop_event=None, perpage=PERPAGE_MINIMO):
-    """cursos: lista de dicts {'id': Materia.id, 'url': url de .../course/view.php?id=N}
-    (el shape que ya devuelve conexiondb.cargar_cursos_por_id).
-
-    Semaphore creado aca (no a nivel de modulo) - ver el comentario equivalente en
-    scraping/scrapers/tareas.py::obtener_tareas_async, mismo bug (2026-10-25)."""
     semaphore = asyncio.Semaphore(5)
     perpage = max(perpage, PERPAGE_MINIMO)
     resultados = []

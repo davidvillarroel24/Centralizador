@@ -32,9 +32,7 @@ from services.utils.timing import medir_tiempo
 
 
 class ConfiguracionIncompleta(ValueError):
-    """Falta algo que el usuario configura en /configuracion/ (fechas de parciales o pesos).
-    Subclase de ValueError para que los manejadores existentes la sigan atrapando igual; la
-    vista la distingue para ofrecer un botón "Ir a Configuración" junto al mensaje."""
+    pass
 
 
 MENSAJE_FALTAN_FECHAS = (
@@ -49,8 +47,6 @@ MENSAJE_FALTAN_PESOS = (
 
 
 def tiene_fechas_parciales(config_base):
-    """True si al menos un parcial tiene inicio y fin. Sin ninguno, auto_asignar_tareas()/
-    obtener_parcial() descartan todos los rangos y cada tarea queda sin parcial."""
     return any(r.get('inicio') and r.get('fin') for r in config_base.get('rangos_parciales', []))
 
 
@@ -74,32 +70,6 @@ def cursos():
     return cursos
 
 def tareas(ids, cookie=None, stop_event=None, profesor_id=None):
-    """Unico lugar donde vive la extraccion de tareas: tanto el boton web
-    ("1. Extraer tareas del curso", via run_extraer_tareas_web en web/views.py) como el
-    comando CLI (python manage.py extraer_tareas <id> [<id> ...]) pasan por aca, para que
-    un print() puesto en esta funcion se vea sin importar desde donde se dispare.
-
-    Extrae solo los cursos (Materia.id) que se le pasen, nunca todos: con 779 materias
-    cargadas, correr esto sin filtrar intentaria extraer cursos de carreras ajenas al
-    usuario (no es docente en todas) y, para un gestor con varias materias a cargo,
-    tardaria muchisimo - sobre todo porque todavia no existe un boton para cancelar una
-    extraccion disparada por el camino CLI (el candado de extraction_lock solo protege al
-    boton web). Antes leia TODO cursos.json (data/raw/, un archivo de staging del flujo
-    viejo); ahora usa conexiondb.cargar_cursos_por_id(ids), que lee Materia directo de
-    Postgres, filtrado.
-
-    `cookie`: se pasa explicito a MoodleSession, nunca se lee de config.COOKIES global
-    (D1b). Si se llama sin cookie (uso CLI suelto), MoodleSession cae al fallback de
-    MOODLE_SESSION_COOKIE en .env - ver el docstring de MoodleSession.__init__.
-
-    `profesor_id`: tareas.json es un archivo compartido en disco (no hay un tareas.json
-    por usuario); sin esto, si el usuario A extrae unos cursos y despues el usuario B
-    extrae otros, el merge de abajo (pensado para no perder lo de otros cursos) mezclaria
-    tareas de ambos como si fueran del mismo profesor. Para evitarlo, el primer elemento
-    del JSON es un marcador de escritura unica {"profesor": id}: si coincide con el
-    profesor_id de esta corrida, se mergea igual que antes; si pertenece a otro profesor,
-    se descarta todo lo anterior y se arranca de cero con los datos de este profesor.
-    """
     if not ids:
         raise ValueError('Debes indicar al menos un id de curso (Materia.id) para extraer sus tareas.')
 
@@ -117,8 +87,6 @@ def tareas(ids, cookie=None, stop_event=None, profesor_id=None):
         print(f"Tareas guardadas pertenecen a otro profesor ({marcador.get('profesor')}); se descartan.")
         entradas_previas = []
 
-    # Se conserva lo ya extraido de otros cursos (del mismo profesor) y se reemplaza solo
-    # lo de los seleccionados, para poder correr esta accion curso por curso sin perder el resto.
     asignaturas_seleccionadas = {c.get('asignatura') for c in cursos}
     tareas_previas = [
         t for t in entradas_previas
@@ -136,17 +104,6 @@ def tareas(ids, cookie=None, stop_event=None, profesor_id=None):
     return tareas_nuevas, detenido
 
 def detalle_tarea(ids, cookie=None, stop_event=None):
-    """Extrae la descripción + archivos adjuntos (los que sube el DOCENTE en la tarea, no
-    los que entrega el estudiante - ver ArchivoTarea vs ArchivoEntrega) de cada tarea tipo
-    'assign' de los cursos seleccionados. Antes releía tareas.json entero sin filtrar por
-    curso y reclasificaba a mano con `"/assign/view" in url` (ver scraping/scrapers/
-    detalles.py); ahora lee Tarea directo de la base, ya filtrada por tipo='assign' (lo que
-    `import_tareas_from_json` ya clasificó al importar "1"), así que no hace falta repetir
-    esa clasificación ni depender de que tareas.json siga existiendo/actualizado.
-
-    Solo tiene sentido correrla después de "1. Extraer, asignar e importar tareas" para los
-    mismos cursos (si no hay ninguna Tarea tipo 'assign' todavía, revienta con un mensaje
-    claro en vez de silenciosamente no hacer nada - mismo criterio que estudiantes())."""
     _cursos_seleccionados_o_falla(ids, 'extraer el detalle de sus tareas')
 
     tareas_qs = (
@@ -205,10 +162,6 @@ def profesores():
     return profesores
 
 def _cursos_seleccionados_o_falla(ids, para_que):
-    """Resuelve ids de Materia -> cursos (dicts {id, asignatura, url}), o revienta con un
-    mensaje claro. Nunca trae todos los cursos si `ids` viene vacio - eso es justo el bug
-    que tenian estudiantes()/normalizado()/asignacion_tareas() antes de unificarse con
-    tareas() (ver conexiondb.cargar_cursos())."""
     if not ids:
         raise ValueError(f'Debes indicar al menos un id de curso (Materia.id) para {para_que}.')
     cursos = conexiondb.cargar_cursos_por_id(ids)
@@ -219,34 +172,9 @@ def _cursos_seleccionados_o_falla(ids, para_que):
 
 
 def estudiantes(ids, cookie=None, stop_event=None, profesor_id=None):
-    """Unico lugar para extraer estudiantes/entregas: boton web (run_estudiantes_web en
-    web/views.py) y CLI (python manage.py extraer_estudiantes <id> [<id> ...]) pasan por
-    aca. Antes elegia el curso con seleccionar_curso(), un input() de consola bloqueante
-    pensado para correrlo a mano uno por uno sin tener que pasarle todos los cursos - hoy
-    esa seleccion se hace con ids de Materia explicitos, igual que tareas().
-
-    `profesor_id`: candado de validacion previa. Extraer estudiantes sin tener pesos de
-    categoria configurados (PesosCategorias) deja datos que despues no se van a poder
-    calificar en "5. Generar Excel" (que normaliza cada nota con el peso de su categoria);
-    por eso esta extraccion ni arranca si el profesor no tiene esa fila guardada - no es un
-    filtro que decida que tareas pedir, solo una validacion fail-fast antes de llamar a
-    Moodle. Configurar los pesos es responsabilidad de /configuracion/.
-
-    `profesor_id` tambien protege estudiantes.json igual que ya hace tareas() (ver su
-    docstring, mismo patron): sin esto, si el profesor A extrae estudiantes de un curso y
-    el profesor B extrae estudiantes de otro antes de que A llegue a importar los suyos,
-    el guardado de B pisaba entero el archivo y el trabajo de A se perdia sin aviso (C12,
-    README). El marcador de tareas() usa `asignatura`; aca se usa el `id` de tarea
-    (moodle_id) porque cada entrada de estudiantes.json es por-tarea, no por-curso.
-
-    Antes leia tareas.json (matcheando por texto de `asignatura`, igual de fragil que el
-    viejo asignacion_tareas()); tareas.json se sigue generando igual en tareas() para
-    inspeccion manual, pero ya no es la fuente de esta funcion - ahora lee Tarea (BD),
-    filtrado por Materia.id real via unidad__materia_id, igual que asignacion_tareas()."""
     if not PesosCategorias.objects.filter(profesor_id=profesor_id).exists():
         raise ConfiguracionIncompleta(MENSAJE_FALTAN_PESOS)
 
-    # Solo valida que los ids resuelvan a Materias reales; la lista en si viene de Tarea.
     _cursos_seleccionados_o_falla(ids, 'extraer sus estudiantes')
 
     tareas_por_materia = {}
@@ -290,10 +218,6 @@ def estudiantes(ids, cookie=None, stop_event=None, profesor_id=None):
         )
         estudiantes_resultado.extend(curso_estudiantes)
 
-    # Mismo patron de marcador + merge que tareas() (ver su docstring y el de arriba,
-    # C12): conserva lo ya guardado de otras tareas del mismo profesor, descarta todo si
-    # el ultimo guardado es de otro profesor, y siempre reemplaza las tareas que se
-    # acaban de volver a extraer (nunca se duplican).
     estudiantes_guardados = cargarjson.cargar_estudiantes()
     marcador = next((e for e in estudiantes_guardados if 'profesor' in e), None)
     entradas_previas = [e for e in estudiantes_guardados if 'id' in e]
@@ -312,13 +236,6 @@ def estudiantes(ids, cookie=None, stop_event=None, profesor_id=None):
 
 
 def participantes(ids, cookie=None, stop_event=None, perpage=PERPAGE_MINIMO):
-    """Unico lugar para extraer el padron de inscritos (estudiantes Y profesores) de los
-    cursos seleccionados, con su ultimo acceso - via /user/index.php?id=<curso>, distinto
-    de estudiantes()/Entrega (que solo ve a quien entrego ALGO en una tarea; alguien
-    inscrito que nunca entrego nada no aparece ahi, pero si aca).
-
-    `perpage` nunca baja de PERPAGE_MINIMO (300, de sobra para cualquier curso de TECBA);
-    aun asi se sigue detectando paginacion real por si algun curso la superara."""
     if not ids:
         raise ValueError('Debes indicar al menos un id de curso (Materia.id) para extraer sus participantes.')
 
@@ -342,11 +259,6 @@ def participantes(ids, cookie=None, stop_event=None, perpage=PERPAGE_MINIMO):
 
 
 def materiales(ids, cookie=None, stop_event=None):
-    """Unico lugar para extraer el material de apoyo (Tarea.tipo='url': recursos de
-    enlace externo o de archivo subidos por el docente, catch-all de todo lo que no es
-    'assign' - ver scraping/scrapers/materiales.py) de los cursos seleccionados. Otra
-    vuelta completa por Moodle, igual de costosa que estudiantes()/detalle_tarea() - una
-    visita por tarea tipo url."""
     _cursos_seleccionados_o_falla(ids, 'extraer su material de apoyo')
 
     tareas_qs = (
@@ -371,10 +283,6 @@ def materiales(ids, cookie=None, stop_event=None):
     return resultado, detenido
 
 
-# Descarga de HTML crudo para debug (ver scraping/scrapers/html_crudo.py): un administrador
-# las usa en vez de "1-4. Extraer ..." cuando el parser falla y no se sabe como esta la
-# pagina real (ej. el bug de columnas del Decano, 2026-11-08) - bajan un .zip con las
-# paginas de Moodle que esa extraccion visitaria, sin parsear ni importar nada.
 
 def descargar_html_tareas(ids, cookie=None, stop_event=None):
     return html_crudo.descargar_html_tareas(ids, cookie=cookie, stop_event=stop_event)
@@ -386,10 +294,6 @@ def descargar_html_detalle(ids, cookie=None, stop_event=None):
 
 def descargar_html_estudiantes(ids, cookie=None, stop_event=None):
     paginas = html_crudo.descargar_html_estudiantes(ids, cookie=cookie, stop_event=stop_event)
-    # Encadenado aparte (ver scraping/scrapers/texto_entrega.py): ademas de la planilla de
-    # siempre, baja la pagina completa de cada "Ver entrega" de texto en linea que haya
-    # encontrado adentro - sin tocar html_crudo.py mientras se confirma como luce esa
-    # pagina real (auditoria 2026-11-20).
     paginas.update(
         asyncio.run(
             texto_entrega.descargar_paginas_completas(
@@ -405,24 +309,6 @@ def descargar_html_ultimo_acceso(ids, cookie=None, stop_event=None):
 
 
 def asignacion_tareas(ids=None, config_base=None):
-    """Unico lugar para la asignacion automatica de tareas a periodos/parciales: boton web
-    (run_asignacion_web) y CLI (extraer_asignacion) pasan por aca. Ya no pasa por
-    editar_tareas_interactivamente() (edicion manual via input(), pensada para corregir a
-    mano la asignacion automatica); el ajuste de fechas/rangos se hace en
-    /configuracion/ (Profesor.config_tareas, por usuario).
-
-    `config_base`: dict {'rangos_parciales': [...], 'pesos_default': {...}}. El boton web
-    pasa el de Profesor.config_tareas del usuario logueado (cada profesor tiene el suyo,
-    ver data.models.Profesor.config_tareas). Si se llama sin el (CLI suelto, sin nocion de
-    "usuario actual"), cae al viejo gatfh/config_tareas.json como fallback compartido.
-
-    `ids` es obligatorio (Materia.id de los cursos seleccionados) - antes, sin seleccion,
-    caia silenciosamente a asignar TODAS las tareas de TODOS los cursos de la base, igual
-    de peligroso que el bug viejo de estudiantes()/asignacion_tareas() que ya se corrigio
-    en otros lugares (ver _cursos_seleccionados_o_falla).
-
-    Lee directo de Tarea (tipo='assign'), filtrado por Materia.id real via
-    unidad__materia_id - no depende de normalizacion.json ni de tareas.json."""
     if not ids:
         raise ValueError('Debes indicar al menos un id de curso (Materia.id) para asignar sus tareas.')
     if config_base is None:
@@ -430,9 +316,6 @@ def asignacion_tareas(ids=None, config_base=None):
 
     rangos_parciales = config_base.get('rangos_parciales', [])
     if not tiene_fechas_parciales(config_base):
-        # Sin esto, cada tarea termina sin parcial y generar_config_final() las manda en
-        # bloque a `errores`, sin explicar por que. El boton web "1." ya valida esto antes
-        # de ir a Moodle (ver dashboard); esto cubre el comando CLI y cualquier otro camino.
         raise ConfiguracionIncompleta(MENSAJE_FALTAN_FECHAS)
 
     tareas_qs = Tarea.objects.filter(
@@ -465,9 +348,6 @@ def asignacion_tareas(ids=None, config_base=None):
 
 @medir_tiempo
 def run_obtener_categorias(cookie=None):
-    """Paso 1/3 de la jerarquia de carreras: lista las categorias de Moodle
-    (/course/index.php). Guarda en categorias.json. `cookie` explicito (D1b); si se llama
-    sin el (CLI suelto), MoodleSession cae al fallback de MOODLE_SESSION_COOKIE en .env."""
     moodle = MoodleSession(cookie=cookie)
     pagina = obtener_categorias(moodle)
     categorias = extraer_categorias(pagina)
@@ -477,8 +357,6 @@ def run_obtener_categorias(cookie=None):
 
 @medir_tiempo
 def obtener_carreras(cookie=None):
-    """Paso 2/3: pagina cada categoria de categorias.json y trae el HTML crudo de sus
-    cursos. Guarda en carreras.json."""
     categorias = cargarjson.cargar_categorias()
     moodle = MoodleSession(cookie=cookie)
     carreras_html = cargar_todo(moodle, categorias)
@@ -488,9 +366,6 @@ def obtener_carreras(cookie=None):
 
 @medir_tiempo
 def obtener_Linkcarreras():
-    """Paso 3/3: parsea el HTML de carreras.json en la jerarquia Facultad/Carrera/Nivel/
-    Materia(+profesor). Guarda en linkcarreras.json. No llama a Moodle, por eso no
-    necesita cookie."""
     carreras_html = cargarjson.cargar_carreras()
     linkcarreras = procesar_datos(carreras_html)
     exportarjson.save_Linkcarreras(linkcarreras)
@@ -499,15 +374,6 @@ def obtener_Linkcarreras():
 
 
 def extraer_carreras_completo(cookie=None, stop_event=None):
-    """Unico lugar para la cadena completa (categorias -> carreras -> linkcarreras):
-    boton web ("0. Extraer carreras", via run_extraer_carreras_web en web/views.py) y CLI
-    pasan por aca. Encadena los 3 pasos de arriba, cada uno con su propia responsabilidad
-    (y su propio comando CLI suelto si se los quiere correr por separado:
-    extraer_categorias / extraer_carreras / extraer_linkcarreras).
-
-    No soporta cancelacion a mitad de camino (stop_event no se revisa entre categorias
-    dentro de cargar_todo): son ~7 facultades, bastante mas rapido que extraer
-    tareas/estudiantes."""
     categorias = run_obtener_categorias(cookie=cookie)
     carreras_html = obtener_carreras(cookie=cookie)
     linkcarreras = obtener_Linkcarreras()
